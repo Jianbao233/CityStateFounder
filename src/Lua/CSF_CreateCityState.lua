@@ -356,6 +356,8 @@ end
 --     自己兜底路径的 "no_free_slot"；面板因此把原生激活失败显示成别的原因。
 --     现在：原生返回 nil / 0 / false 一律判失败，并带回可显示的原因原码。
 function CSF_ActivateCityStateSlot(iSlot, iX, iY)
+    local room = ExposedMembers.CSFRoom
+    if not room or room.Status() ~= "ok" then return false, room and room.Status() or "room_wait" end
     local pm = nil;
     pcall(function() pm = WorldBuilder.PlayerManager() end);
     if pm == nil then

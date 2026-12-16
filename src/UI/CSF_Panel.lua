@@ -348,6 +348,11 @@ end
 --    → 所以 UI 只把请求交给 GameCore 排队，由 GameCore 在游戏事件里执行。
 -- ---------------------------------------------------------------------------
 function CSF_OnConfirm()
+    local room = ExposedMembers and ExposedMembers.CSFRoom
+    if room and room.Status() ~= "ok" then
+        Controls.CSFHint:SetText(CSF_ReasonText(room.Status()))
+        return
+    end
     local owner = m_iTargetOwnerID;
     if owner == nil or owner ~= Game.GetLocalPlayer() or UI.RequestPlayerOperation == nil or
        PlayerOperations == nil or PlayerOperations.EXECUTE_SCRIPT == nil then return; end
@@ -413,6 +418,8 @@ end
 
 -- 错误码 → 玩家可读文本
 function CSF_ReasonText(sReason)
+    if sReason == "room_wait" then return CSF_Loc("LOC_CSF_ROOM_WAIT") end
+    if sReason == "room_incompatible" or sReason == "no_c6fw" then return CSF_Loc("LOC_CSF_ROOM_OFF") end
     if sReason == "copy_city_name_unavailable" then
         return "该城邦缺少可用的城市名称，尚未创建副本。";
     end

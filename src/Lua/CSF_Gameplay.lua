@@ -530,7 +530,85 @@ local function CSF_RunCityCreation(iSlot, iX, iY, iFounderOwner, create)
     return ok, result;
 end
 
+local function CSF_LocalBridge()
+    return C6FW ~= nil and type(C6FW.CreateCityNative) == "function"
+        and type(C6FW.ActivatePlayer) == "function"
+        and type(C6FW.SetCityStateIdentityText) == "function"
+        and type(C6FW.PublishCityStateReady) == "function"
+        and type(C6FW.InitializeCityStateTurnTasks) == "function"
+        and type(C6FW.GetPlayerSnapshot) == "function";
+end
+
+-- CSF room protocol. Only the synced Gameplay event changes network approval.
+local function CSF_MakeRoom()
+    local known, network = pcall(function() return GameConfiguration.IsNetworkMultiplayer() end)
+    local protocol = "csf120-1141"
+    local framework = "d8cfa0d7696fa27cd372fd76e3c0a8a34cb02320685b58f8daaa85eaadacba82"
+    local loader = "828591a4fe4a2b5a9443fdc66bc8f163caf30395973d80f59f2674692afc438d"
+    local function installed()
+        local n = CCBNative
+        return type(n) == "table" and n.Version == 1 and n.PluginSHA == framework
+            and n.LoaderSHA == loader and CSF_LocalBridge()
+    end
+    if known and network == false then
+        return {Status=function()
+            if installed() then return "ok" end
+            return "no_c6fw"
+        end}
+    end
+    if not known or network ~= true then return {Status=function() return "room_incompatible" end} end
+    local epoch = Game:GetProperty("CSF_RoomEpoch") or 0
+    local roster, votes = "", {}
+    local function seats()
+        local ids, human, retained = {}, {}, {}
+        for id in string.gmatch(Game:GetProperty("CSF_RoomSeats") or "", "%d+") do retained[tonumber(id)] = true end
+        for _,id in ipairs(PlayerManager.GetAliveMajorIDs()) do
+            human[id] = Players[id]:IsHuman()
+            if human[id] or retained[id] then ids[#ids+1] = id end
+        end
+        table.sort(ids)
+        return table.concat(ids,","), ids, human
+    end
+    local function status()
+        local current, ids, human = seats()
+        if current == "" or current ~= roster then return "room_wait" end
+        local missing = false
+        for _,id in ipairs(ids) do
+            if votes[id] == 0 then return "room_incompatible" end
+            if not human[id] or votes[id] ~= 1 then missing = true end
+        end
+        return missing and "room_wait" or "ok"
+    end
+    local function restart(current)
+        epoch, roster, votes = epoch + 1, current, {}
+        Game:SetProperty("CSF_RoomEpoch",epoch)
+        Game:SetProperty("CSF_RoomSeats",roster)
+    end
+    GameEvents.CSF_RoomReport.Add(function(actor,p)
+        if type(p) ~= "table" or p.epoch ~= epoch then return end
+        local current, ids, human = seats()
+        if not human[actor] then return end
+        if p.restart == 1 or current ~= roster then restart(current); return end
+        local ok = p.protocol == protocol and p.framework == framework and p.loader == loader and p.ready == 1
+        votes[actor] = ok and votes[actor] ~= 0 and 1 or 0
+        print("[CSF] room", epoch, actor, votes[actor], status())
+    end)
+    GameEvents.OnGameTurnStarted.Add(function()
+        local current = seats()
+        if roster ~= "" and roster ~= current then restart(current) end
+    end)
+    return {Status=status, Report=function(id)
+        local ok, ready = pcall(installed)
+        return epoch, ok and ready and 1 or 0, votes[id], protocol, framework, loader
+    end}
+end
+local CSF_Room = CSF_MakeRoom()
+ExposedMembers.CSFRoom = CSF_Room
+local function CSF_PublicIsReady() return CSF_Room.Status() == "ok" end
+-- End CSF room protocol
+
 local function CSF_FoundCityState(iCityStateID, iX, iY, iUnitID, iOwnerID)
+    local status = CSF_Room.Status(); if status ~= "ok" then return false,status; end
     if iCityStateID == nil or iX == nil or iY == nil then
         return false, "bad_args";
     end
@@ -1969,6 +2047,7 @@ local function CSF_FoundCityStateCopy(sCiv, iX, iY, iUnitID, iOwnerID)
 end
 
 local function CSF_FoundCityStateByCiv(sCiv, iX, iY, iUnitID, iOwnerID)
+    local status = CSF_Room.Status(); if status ~= "ok" then return false,status; end
     if sCiv == nil or iX == nil or iY == nil then
         return false, "bad_args";
     end
@@ -3189,6 +3268,7 @@ local function CSF_IsInteger(value)
 end
 
 local function CSF_ValidateEnvoyRequest(sCiv, iX, iY, iUnitID, iOwnerID)
+    local status = CSF_Room.Status(); if status ~= "ok" then return false,status; end
     if type(sCiv) ~= "string" or not CSF_IsInteger(iX) or not CSF_IsInteger(iY) or
        not CSF_IsInteger(iUnitID) or not CSF_IsInteger(iOwnerID) or iOwnerID < 0 or iOwnerID >= 62 then
         return false, "request_invalid";
@@ -3548,15 +3628,6 @@ local function CSF_PublicOwnerID(ownerID)
     return CSF_IsInteger(ownerID) and ownerID >= 0 and ownerID < 62;
 end
 
-local function CSF_PublicIsReady()
-    return C6FW ~= nil and type(C6FW.CreateCityNative) == "function"
-        and type(C6FW.ActivatePlayer) == "function"
-        and type(C6FW.SetCityStateIdentityText) == "function"
-        and type(C6FW.PublishCityStateReady) == "function"
-        and type(C6FW.InitializeCityStateTurnTasks) == "function"
-        and type(C6FW.GetPlayerSnapshot) == "function";
-end
-
 local function CSF_PublicCheckLocation(ownerID, x, y)
     if not CSF_PublicOwnerID(ownerID) or not CSF_IsInteger(x) or
        not CSF_IsInteger(y) or x < 0 or y < 0 then
@@ -3568,7 +3639,7 @@ local function CSF_PublicCheckLocation(ownerID, x, y)
 end
 
 local function CSF_BuildPublicFoundRequest(ownerID, unitID, civType, requestID)
-    if not CSF_PublicIsReady() then return nil, "no_c6fw"; end
+    local status = CSF_Room.Status(); if status ~= "ok" then return nil,status; end
     if not CSF_PublicOwnerID(ownerID) or not CSF_IsInteger(unitID) or unitID < 0 or
        not CSF_IsInteger(requestID) or requestID <= 0 then
         return nil, "request_invalid";
@@ -3628,6 +3699,7 @@ end
 ExposedMembers.CityStateFounder = {
     GetAPIVersion = function() return 1; end,
     IsReady = CSF_PublicIsReady,
+    GetRoomStatus = CSF_Room.Status,
     CheckLocation = CSF_PublicCheckLocation,
     GetCandidates = CSF_GetFoundableCityStates,
     GetFoundedCityStates = ExposedMembers.CSF.GetFoundedIdentities,

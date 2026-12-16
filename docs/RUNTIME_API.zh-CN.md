@@ -11,6 +11,10 @@
 - `IsReady() → boolean`  
   返回建邦所需的原生桥是否可用。地图地点和城邦槽位仍需逐笔校验。
 
+- 从 v1.2.0 起，联机的 IsReady() 需要全房确认。新增可选方法 `GetRoomStatus()`。
+  `ok` 可以提交，`room_wait` 等待席位回执，`room_incompatible` 组件缺失或不匹配，
+  `no_c6fw` 单机缺少原生组件。读档、重连时重新确认，等待期间请勿消耗单位或重复发请求。
+
 ## 城邦与地点
 
 - `CheckLocation(ownerID:integer, x:integer, y:integer) → boolean, reason:string`  

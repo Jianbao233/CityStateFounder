@@ -369,7 +369,9 @@ local function install_env()
         end,
     };
 
+    CCBNative = {Version=1, PluginSHA="d8cfa0d7696fa27cd372fd76e3c0a8a34cb02320685b58f8daaa85eaadacba82",LoaderSHA="828591a4fe4a2b5a9443fdc66bc8f163caf30395973d80f59f2674692afc438d"}
     GameConfiguration = {
+        IsNetworkMultiplayer = function() return false end,
         GetValue = function(_) return "RULESET_EXPANSION_2" end,
         SetValue = function(_, _) return true end,
     };

@@ -13,6 +13,10 @@ and native bridge before use.
   Reports whether the native founding bridge is available. Sites and free
   city-state slots are validated for individual requests.
 
+- In 1.2.0 and later, network games require all seats to agree. Optional `GetRoomStatus()` returns
+  `ok`, `room_wait` (awaiting reports), `room_incompatible` (missing or mismatched components),
+  or `no_c6fw` (offline bridge unavailable). Recheck after loading or rejoining. Never spend a unit while waiting.
+
 ## City-states and plots
 
 - `CheckLocation(ownerID:integer, x:integer, y:integer) → boolean, reason:string`  

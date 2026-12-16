@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<Mod id="DE55664B-313E-451F-9488-23F168359B9D" version="117">
+<Mod id="DE55664B-313E-451F-9488-23F168359B9D" version="120">
   <Properties>
     <Name>LOC_CSF_MOD_NAME</Name>
     <Description>LOC_CSF_MOD_DESCRIPTION</Description>
@@ -18,16 +18,16 @@
          CCB 系列的 <Name> 直接写明文，所以它们不需要。） -->
   <LocalizedText>
     <Text id="LOC_CSF_MOD_NAME">
-      <en_US>City-State Founder v1.1.7</en_US>
-      <zh_Hans_CN>城邦缔造者 v1.1.7</zh_Hans_CN>
+      <en_US>City-State Founder v1.2.0</en_US>
+      <zh_Hans_CN>城邦缔造者 v1.2.0</zh_Hans_CN>
     </Text>
     <Text id="LOC_CSF_MOD_TEASER">
       <en_US>Found City-States wherever you want.</en_US>
       <zh_Hans_CN>随心所欲建建邦</zh_Hans_CN>
     </Text>
     <Text id="LOC_CSF_MOD_DESCRIPTION">
-      <en_US>Adds the City-State Envoy unit and a selection panel to found an independent City-State on a valid tile. Supports candidates absent at game start and separate copies of the same City-State without changing the starting count. Includes the shared native DLL Loader and a Windows Gathering Storm plugin. First use installs its runtime and requires a restart. Do not combine with legacy GameCore replacements. Independent multiplayer is not yet verified.</en_US>
-      <zh_Hans_CN>新增「建邦使节」及选择面板，在合法位置建立独立城邦；支持开局未出现的城邦及同文明副本，不改变开局城邦数量。内置公共 DLL 加载器及 Windows 风云变幻插件，首次安装运行时后需要重启；勿与旧式 GameCore 替换模组混用；独立双端联机尚未验收。</zh_Hans_CN>
+      <en_US>Adds the City-State Envoy unit and a selection panel to found an independent City-State on a valid tile. Supports candidates absent at game start and separate copies of the same City-State without changing the starting count. Includes the shared native DLL Loader and a Windows Gathering Storm plugin. First use installs its runtime and requires a restart. Do not combine with legacy GameCore replacements. New founding requires matching native support from every network player.[NEWLINE]Requires the public DLL Loader (https://github.com/sociometry/Civ6DllLoader). Included with this mod. Restart the game when prompted after installation or an update.</en_US>
+      <zh_Hans_CN>新增「建邦使节」及选择面板，在合法位置建立独立城邦；支持开局未出现的城邦及同文明副本，不改变开局城邦数量。内置公共 DLL 加载器及 Windows 风云变幻插件，首次安装运行时后需要重启；勿与旧式 GameCore 替换模组混用；联机须全员完成原生兼容确认才能新建城邦。[NEWLINE]依赖公共DLL Loader，（https://github.com/sociometry/Civ6DllLoader）。已随本 MOD 提供，无需另行下载。首次安装或更新后请按提示重启游戏。</zh_Hans_CN>
     </Text>
   </LocalizedText>
 
@@ -166,6 +166,10 @@
         <File>UI/CSF_Panel.lua</File>
       </Items>
     </ImportFiles>
+    <AddUserInterfaces id="CSF_RoomView">
+      <Properties><Context>InGame</Context><LoadOrder>1002</LoadOrder></Properties>
+      <Items><File>UI/CSF_RoomView.xml</File></Items>
+    </AddUserInterfaces>
     <AddUserInterfaces id="CSF_UI">
       <Properties>
         <Context>InGame</Context>
@@ -283,9 +287,6 @@
 
   <Files>
     <File>Config/CSF_GameCores.sql</File>
-    <File>Binaries/Win64/GameCore_XP2_Shell_FinalRelease.dll</File>
-<File>Binaries/Win64/Civ6DllLoader.winmm.runtime.dll</File>
-<File>Binaries/Win64/Plugins/GameCore/CityStateFounder.dll</File>
     <File>Data/CSF_Icons.xml</File>
     <File>Data/CSF_MapSizes.sql</File>
     <!-- Data/CSF_MapSizes.xml 是【可选】的"提高城邦数量上限"方案（默认不启用）。
@@ -316,5 +317,11 @@
     <File>UI/CSF_CityStatesPatch.lua</File>
     <File>UI/CSF_UICommon.lua</File>
     <File>UI/CSF_UnitFlagManager.lua</File>
+      <File>Binaries/Win64/Civ6DllLoader.runtime.dll</File>
+    <File>Binaries/Win64/GameCore_XP2_Shell_FinalRelease.dll</File>
+    <File>Binaries/Win64/Plugins/GameCore/CCBNative.dll</File>
+    <File>Binaries/Win64/Plugins/GameCore/CityStateFounder.dll</File>
+    <File>UI/CSF_RoomView.xml</File>
+    <File>UI/CSF_RoomView.lua</File>
   </Files>
 </Mod>

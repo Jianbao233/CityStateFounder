@@ -77,6 +77,7 @@ EXPECTED_IG = (
     ("AddGameplayScripts", "CSF_Gameplay"),
     ("AddGameplayScripts", "CSF_CreateCityState"),
     ("ImportFiles", "CSF_UI_IMPORT"),
+    ("AddUserInterfaces", "CSF_RoomView"),
     ("AddUserInterfaces", "CSF_UI"),
     ("ImportFiles", "CSF_UNITPANEL_IMPORT"),
     ("ReplaceUIScript", "CSF_REPLACE_UNITPANEL"),
