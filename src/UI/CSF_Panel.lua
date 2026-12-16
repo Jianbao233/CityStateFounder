@@ -37,10 +37,8 @@ local m_iTargetY       = nil;    -- 使节所在 Y
 local m_iTargetUnitID  = nil;    -- 使节的单位 ID（GameCore 侧用来精确删除它）
 local m_iTargetOwnerID = nil;    -- 使节的拥有者玩家 ID
 local g_CSFHint        = nil;    -- 面板的提示 Label（结果回传时更新它）
-local m_bWaiting       = false;  -- 已下单、等待 GameCore 执行结果
-local m_iSeenSeq       = nil;    -- 已处理过的结果序号（轮询兜底去重用）
-local m_bHandled       = false;  -- 本次下单的结果是否已处理（两条通道去重，防止重复给使者）
-local m_iPendingRequestID = nil; -- 只处理当前请求，不能把历史结果认作本次结果
+local REQUEST_TIMEOUT_SECONDS = 15;
+local m_tRequests = {}; -- local requests survive closing the panel
 local m_iClientRequestSeq = 0;
 
 -- ---------------------------------------------------------------------------
@@ -88,6 +86,31 @@ local function CSF_Loc(sKey)
     return s or sKey;
 end
 
+local function CSF_TrackRequest()
+    local owner = m_iTargetOwnerID;
+    if owner == nil or Game.GetLocalPlayer() ~= owner then return nil; end
+    local request = m_tRequests[owner];
+    if request then return request; end
+    local api = ExposedMembers and ExposedMembers.CSF;
+    local pending = api and api.GetPendingRequest and CSF_Safe(api.GetPendingRequest, owner);
+    if pending then
+        request = {
+            deadline = UI.GetElapsedTime() + REQUEST_TIMEOUT_SECONDS,
+            params = {OnStart="CSF_FoundRequest", CSF_RequestID=pending.RequestID,
+                CSF_Civ=pending.Civ, CSF_X=pending.X, CSF_Y=pending.Y, CSF_UnitID=pending.UnitID},
+        };
+        m_tRequests[owner] = request;
+    end
+    return request;
+end
+
+local function CSF_ShowRequest(request)
+    request.timedOut = UI.GetElapsedTime() >= request.deadline;
+    Controls.CSFConfirmButton:SetDisabled(not request.timedOut);
+    Controls.CSFConfirmButton:SetText(CSF_Loc(request.timedOut and "LOC_CSF_PANEL_RETRY_REQUEST" or "LOC_CSF_PANEL_CONFIRM"));
+    Controls.CSFHint:SetText(CSF_Loc(request.timedOut and "LOC_CSF_PANEL_REQUEST_TIMEOUT" or "LOC_CSF_PANEL_PENDING"));
+end
+
 -- 按规则集选宗主加成文本（照抄 FrontEnd/CityStatePicker.lua:94-111 的逻辑）
 local function CSF_PickBonusText(kEntry)
     local bXP2 = CSF_Safe(function() return IsExpansion2Enabled() end);
@@ -130,9 +153,8 @@ function CSF_Close()
     m_iTargetY       = nil;
     m_iTargetUnitID  = nil;
     m_iTargetOwnerID = nil;
-    m_bWaiting = false;
-    m_iPendingRequestID = nil;
     Controls.CSFConfirmButton:SetDisabled(false);
+    Controls.CSFConfirmButton:SetText(CSF_Loc("LOC_CSF_PANEL_CONFIRM"));
 end
 
 -- ---------------------------------------------------------------------------
@@ -152,11 +174,11 @@ function CSF_Open()
     CSF_Safe(function() UIManager:QueuePopup(ContextPtr, PopupPriority.Current) end);
     Controls.CSFRoot:SetHide(false);
     g_CSFHint  = Controls.CSFHint;    -- 记住提示 Label，供结果回传时更新
-    m_bWaiting = false;
-    m_bHandled = false;              -- 每次打开面板重置去重标记
-    m_iPendingRequestID = nil;
     Controls.CSFConfirmButton:SetDisabled(false);
+    Controls.CSFConfirmButton:SetText(CSF_Loc("LOC_CSF_PANEL_CONFIRM"));
     CSF_Refresh();
+    local request = CSF_TrackRequest();
+    if request then CSF_ShowRequest(request); end
 end
 
 -- ---------------------------------------------------------------------------
@@ -293,6 +315,7 @@ function CSF_Refresh()
 end
 
 function CSF_SelectEntry(sCiv)
+    if m_iTargetOwnerID and m_tRequests[m_iTargetOwnerID] then return; end
     m_sSelectedCiv = sCiv;
     for _, kEntry in ipairs(m_kDormant) do
         if kEntry.Civ == sCiv then
@@ -325,43 +348,34 @@ end
 --    → 所以 UI 只把请求交给 GameCore 排队，由 GameCore 在游戏事件里执行。
 -- ---------------------------------------------------------------------------
 function CSF_OnConfirm()
-    if m_bWaiting then return end; -- 双击不能排入两次相同的建城请求
-    if m_sSelectedCiv == nil then
-        print("[CSF] 未选择城邦");
-        return;
+    local owner = m_iTargetOwnerID;
+    if owner == nil or owner ~= Game.GetLocalPlayer() or UI.RequestPlayerOperation == nil or
+       PlayerOperations == nil or PlayerOperations.EXECUTE_SCRIPT == nil then return; end
+    local request = CSF_TrackRequest();
+    local retry = request ~= nil;
+    local now = UI.GetElapsedTime();
+    if retry then
+        if now < request.deadline then return; end
+    else
+        local x, y = m_iTargetX, m_iTargetY;
+        if m_sSelectedCiv == nil or x == nil or y == nil or x < 0 or y < 0 then return; end
+        local previous = Game:GetProperty("CSF_SyncSequence_" .. tostring(owner)) or 0;
+        m_iClientRequestSeq = math.max(m_iClientRequestSeq,previous) + 1;
+        request = {params={OnStart="CSF_FoundRequest", CSF_Civ=m_sSelectedCiv, CSF_X=x, CSF_Y=y,
+            CSF_UnitID=m_iTargetUnitID, CSF_RequestID=m_iClientRequestSeq}};
+        m_tRequests[owner] = request;
     end
-    if m_iTargetX == nil or m_iTargetY == nil or m_iTargetX < 0 or m_iTargetY < 0 then
-        print("[CSF] 目标坐标无效");
-        return;
+    request.deadline = now + REQUEST_TIMEOUT_SECONDS;
+    CSF_ShowRequest(request);
+    if retry then
+        print("[CSF] retrying founding request owner=" .. owner .. " request=" .. request.params.CSF_RequestID);
     end
-    local iX, iY = m_iTargetX, m_iTargetY;
-    local iUnitID  = m_iTargetUnitID;
-    local iOwnerID = m_iTargetOwnerID;
-
-    if iOwnerID ~= Game.GetLocalPlayer() or UI.RequestPlayerOperation == nil or
-       PlayerOperations == nil or PlayerOperations.EXECUTE_SCRIPT == nil then
-        print("[CSF] 原生建邦请求通道或本地玩家无效");
-        return;
-    end
-    local previous = Game:GetProperty("CSF_SyncSequence_" .. tostring(iOwnerID)) or 0;
-    m_iClientRequestSeq = math.max(m_iClientRequestSeq,previous) + 1;
-    local iRequestID = m_iClientRequestSeq;
-    -- Mark pending before dispatch: a fast native callback may complete during
-    -- the request. Never overwrite its completed state after returning.
-    Controls.CSFHint:SetText(CSF_Loc("LOC_CSF_PANEL_PENDING"));
-    g_CSFHint = Controls.CSFHint;
-    m_bHandled = false; -- 失败后留在同一面板重试，也必须允许处理新结果
-    m_iPendingRequestID = iRequestID;
-    m_bWaiting = true;
-    Controls.CSFConfirmButton:SetDisabled(true);
-    local ok, queued = pcall(UI.RequestPlayerOperation,iOwnerID,PlayerOperations.EXECUTE_SCRIPT,
-        {OnStart="CSF_FoundRequest",CSF_Civ=m_sSelectedCiv,CSF_X=iX,CSF_Y=iY,
-         CSF_UnitID=iUnitID,CSF_RequestID=iRequestID});
-    if not ok or queued ~= true then
-        m_bWaiting=false; m_iPendingRequestID=nil;
+    local ok, accepted = pcall(UI.RequestPlayerOperation,owner,PlayerOperations.EXECUTE_SCRIPT,request.params);
+    -- A dispatch exception or a rejected retry leaves the original outcome unknown.
+    if ok and accepted == false and not retry and m_tRequests[owner] == request then
+        m_tRequests[owner] = nil;
         Controls.CSFConfirmButton:SetDisabled(false);
         Controls.CSFHint:SetText(CSF_Loc("LOC_CSF_PANEL_INVALID_LOCATION"));
-        print("[CSF] 原生下单未确认");
     end
 end
 
@@ -370,19 +384,12 @@ end
 -- ⚠️ 结果有【两条通道】：GameEvents 广播 + UI 轮询兜底（因为某些上下文里 GameEvents 为 nil）。
 --    两条都可能触发 → 必须去重，否则 `CSF_GiveFounderEnvoy` 会**重复给使者**。
 function CSF_OnFoundResult(bOk, sReason, iCsPlayer, iRequestID, iOwnerID)
-    if not m_bWaiting or m_iPendingRequestID == nil or
-       iRequestID ~= m_iPendingRequestID or iOwnerID ~= m_iTargetOwnerID then
-        return; -- 包括 seq=0/none、前一请求的迟到结果和其他玩家的广播
-    end
-    if m_bHandled then
-        print("[CSF] 结果已处理过，忽略重复回调: ok=" .. tostring(bOk) ..
-              " reason=" .. tostring(sReason));
-        return;
-    end
-    m_bHandled = true;
-    m_bWaiting = false;
-    m_iPendingRequestID = nil;
+    local request = m_tRequests[iOwnerID];
+    if not request or request.params.CSF_RequestID ~= iRequestID then return; end
+    if iOwnerID ~= m_iTargetOwnerID or iOwnerID ~= Game.GetLocalPlayer() or not CSF_IsOpen() then return; end
+    m_tRequests[iOwnerID] = nil;
     Controls.CSFConfirmButton:SetDisabled(false);
+    Controls.CSFConfirmButton:SetText(CSF_Loc("LOC_CSF_PANEL_CONFIRM"));
     print("[CSF] 建邦结果: ok=" .. tostring(bOk) .. " reason=" .. tostring(sReason) ..
           " player=" .. tostring(iCsPlayer));
     if bOk == true then
@@ -395,8 +402,11 @@ function CSF_OnFoundResult(bOk, sReason, iCsPlayer, iRequestID, iOwnerID)
     else
         -- 把机器错误码翻译成玩家能看懂的话
         if g_CSFHint ~= nil then
-            g_CSFHint:SetText(CSF_Loc("LOC_CSF_PANEL_FOUND_FAIL") .. " " ..
-                              CSF_ReasonText(sReason));
+            local text = CSF_ReasonText(sReason);
+            if sReason ~= "request_interrupted_unconfirmed" then
+                text = CSF_Loc("LOC_CSF_PANEL_FOUND_FAIL") .. " " .. text;
+            end
+            g_CSFHint:SetText(text);
         end
     end
 end
@@ -420,6 +430,9 @@ function CSF_ReasonText(sReason)
     local kMap = {
         bad_args          = "LOC_CSF_REASON_BAD_ARGS",
         no_plot           = "LOC_CSF_REASON_NO_PLOT",
+        native_invalid_location = "LOC_CSF_REASON_ENGINE_LOCATION",
+        location_check_unavailable = "LOC_CSF_REASON_LOCATION_UNAVAILABLE",
+        owned_restore_failed = "LOC_CSF_REASON_OWNER_RESTORE_FAILED",
         water             = "LOC_CSF_REASON_WATER",
         owned_own         = "LOC_CSF_REASON_OWNED_OWN",
         owned_by_other    = "LOC_CSF_REASON_OWNED_OTHER",
@@ -438,6 +451,7 @@ function CSF_ReasonText(sReason)
         color_copy_failed = "LOC_CSF_REASON_SILENT",
         dynamic_disabled  = "LOC_CSF_REASON_DISABLED",
         threw             = "LOC_CSF_REASON_THREW",
+        request_interrupted_unconfirmed = "LOC_CSF_REASON_REQUEST_INTERRUPTED",
     };
     local sKey = kMap[tostring(sReason)];
     if sKey == nil then
@@ -486,18 +500,23 @@ function CSF_Initialize()
     --    （用序号判断是不是新结果，避免重复处理。）
     CSF_Safe(function()
         ContextPtr:SetUpdate(function()
-            if not m_bWaiting then return end
-            local fGet = (ExposedMembers ~= nil and ExposedMembers.CSF ~= nil)
-                         and ExposedMembers.CSF.GetLastResult or nil;
-            if fGet == nil then return end
-            local ok, iSeq, bOk, sReason, iCs, iX, iY, iRequestID, iOwnerID = pcall(fGet,m_iTargetOwnerID);
-            if not ok or iSeq == nil then return end
-            if iRequestID == m_iPendingRequestID and iOwnerID == m_iTargetOwnerID and
-               (m_iSeenSeq == nil or iSeq > m_iSeenSeq) then
-                m_iSeenSeq = iSeq;
-                print("[CSF] 轮询到新结果: seq=" .. tostring(iSeq) ..
-                      " ok=" .. tostring(bOk) .. " reason=" .. tostring(sReason));
-                CSF_OnFoundResult(bOk, sReason, iCs, iRequestID, iOwnerID);
+            if not CSF_IsOpen() then return; end
+            local request = CSF_TrackRequest();
+            if not request then return; end
+            local api = ExposedMembers and ExposedMembers.CSF;
+            if api and api.GetLastResult then
+                local ok, seq, success, reason, player, x, y, requestID, owner =
+                    pcall(api.GetLastResult,m_iTargetOwnerID);
+                if ok and requestID == request.params.CSF_RequestID and owner == m_iTargetOwnerID then
+                    CSF_OnFoundResult(success, reason, player, requestID, owner);
+                    return;
+                end
+            end
+            local timedOut = UI.GetElapsedTime() >= request.deadline;
+            if timedOut ~= request.timedOut then
+                CSF_ShowRequest(request);
+                if timedOut then print("[CSF] founding request timed out owner=" .. m_iTargetOwnerID ..
+                    " request=" .. request.params.CSF_RequestID); end
             end
         end);
     end);

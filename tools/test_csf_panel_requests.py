@@ -34,7 +34,7 @@ UIManager = {QueuePopup=function() end,DequeuePopup=function() end}
 PopupPriority = {Current=1}
 Game = {GetLocalPlayer=function() return 0 end,GetProperty=function()return W.sequence or 0 end}
 PlayerOperations = {PARAM_PLAYER_ONE="target",GIVE_INFLUENCE_TOKEN=1,EXECUTE_SCRIPT=2}
-UI = {RequestPlayerOperation=function(owner,op,params)
+UI = {GetElapsedTime=function() return W.now or 0 end,RequestPlayerOperation=function(owner,op,params)
     if op==1 then W.envoys=W.envoys+1;return true end
     assert(op==2 and params.OnStart=='CSF_FoundRequest')
     W.requests=W.requests+1;W.owner=owner;W.params=params
@@ -55,6 +55,7 @@ ContextPtr = {
 ExposedMembers = {CSF={
     GetFoundableCityStates=function() return W.foundable end,
     GetGameCityStateStats=function() return W.stats end,
+    GetPendingRequest=function(owner) return W.pending end,
     RequestFound=function()error('UI must use native synchronized operation')end,
     GetLastResult=function() return table.unpack(W.result) end
 }}
@@ -129,13 +130,40 @@ class PanelRequests(unittest.TestCase):
         self.assertTrue(self.evaluate("Controls.CSFRoot.hidden"))
         self.assertEqual(self.evaluate("W.envoys"), 0)
 
-    def test_late_result_after_reopening_cannot_complete_new_request(self):
+    def test_reopened_panel_tracks_original_request_until_completion(self):
         self.lua.execute("CSF_OnConfirm();CSF_Close();open_panel();CSF_OnConfirm();emit(true,1,0)")
-        self.assertTrue(self.evaluate("Controls.CSFConfirmButton.disabled"))
-        self.assertEqual(self.evaluate("W.envoys"), 0)
-        self.lua.execute("emit(true,2,0)")
+        self.assertEqual(self.evaluate("W.requests"), 1)
         self.assertTrue(self.evaluate("Controls.CSFRoot.hidden"))
-        self.assertEqual(self.evaluate("W.envoys"), 0)
+
+    def test_timeout_retry_preserves_exact_operation_and_late_result(self):
+        self.lua.execute("CSF_OnConfirm();W.first=W.params;W.now=14;W.update()")
+        self.assertTrue(self.evaluate("Controls.CSFConfirmButton.disabled"))
+        self.lua.execute("W.now=15;W.update()")
+        self.assertEqual(self.evaluate("Controls.CSFHint.text"), "LOC_CSF_PANEL_REQUEST_TIMEOUT")
+        self.assertFalse(self.evaluate("Controls.CSFConfirmButton.disabled"))
+        self.assertEqual(self.evaluate("W.requests"), 1)
+        self.lua.execute("CSF_Close();CSF_OpenAt(20,21,100,0);CSF_OnConfirm()")
+        self.assertEqual(self.evaluate("W.requests"), 2)
+        self.assertTrue(self.evaluate("W.params==W.first and W.params.CSF_RequestID==1 and W.params.CSF_UnitID==99"))
+        self.lua.execute("result(1,true,1,0);W.update()")
+        self.assertTrue(self.evaluate("Controls.CSFRoot.hidden"))
+
+    def test_new_ui_reattaches_gameplay_pending_request(self):
+        self.lua.execute("""CSF_Close(); W.pending={RequestID=42,Civ="CIV_TEST",X=10,Y=11,UnitID=99};
+            open_panel(); CSF_OnConfirm(); result(1,true,42,0); W.update()""")
+        self.assertEqual(self.evaluate("W.requests"), 0)
+        self.assertTrue(self.evaluate("Controls.CSFRoot.hidden"))
+
+    def test_dispatch_exception_does_not_release_request(self):
+        self.lua.execute("""W.onOperation=function() error("dispatch uncertain") end;
+            CSF_OnConfirm(); CSF_OnConfirm(); W.now=16; W.update()""")
+        self.assertEqual(self.evaluate("W.requests"), 1)
+        self.assertEqual(self.evaluate("Controls.CSFHint.text"), "LOC_CSF_PANEL_REQUEST_TIMEOUT")
+
+    def test_matching_result_after_gameplay_sequence_reset(self):
+        self.lua.execute("""CSF_OnConfirm(); result(7,false,1,0); W.update();
+            CSF_OnConfirm(); result(1,true,2,0); W.update()""")
+        self.assertTrue(self.evaluate("Controls.CSFRoot.hidden"))
 
     def refresh_with(self, foundable, stats="W.stats"):
         self.lua.execute(

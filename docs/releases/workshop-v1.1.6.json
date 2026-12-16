@@ -1,0 +1,87 @@
+{
+  "version": "1.1.6",
+  "mod_version": 116,
+  "game": {
+    "steam_app_id": 289070,
+    "platform": "Windows",
+    "ruleset": "Gathering Storm",
+    "target_steam_build": 26595377
+  },
+  "loader": {
+    "version": "1.0.7",
+    "entry": "WINMM",
+    "format": 2,
+    "plugin_version": "1.1.4",
+    "same_binaries_as": "1.1.5"
+  },
+  "workshop": {
+    "item_id": 3808178854,
+    "visibility": "public",
+    "published_at": "2026-11-21T01:55:14+08:00",
+    "content_manifest_id": "5818113035419217205",
+    "titles": {
+      "english": "City-State Founder v1.1.6",
+      "schinese": "城邦缔造者 v1.1.6"
+    }
+  },
+  "payload": {
+    "files": 32,
+    "bytes": 8147284,
+    "archive": "CityStateFounder_v1.1.6_workshop_20261121.zip",
+    "archive_sha256": "36e59254373b428a50885fff3fc973b88f2815ccc51a6c61b90ce20d72a77282",
+    "files_sha256": {
+      "BUILD_MANIFEST.json": "4bd2a3dc2addd4ff9a448482f51957c7092b0a84eecc0c27b6b10951fa2ea961",
+      "CityStateFounder.modinfo": "01bdef1e227b3457064ad1cdec625549d0fb98b5a10eae5114cc3cda39658f2a",
+      "LICENSE.txt": "affc4a1e30f36e86f7ec131818cf2c74c269b218d56da43735a38743b9c00a1e",
+      "README_TEST.zh-CN.md": "4f0b6cfc30a1cd9b0e808af2fa76a3a155afe4fb3ff9ce5fcaedca1070c6e80a",
+      "THIRD_PARTY_NOTICES.txt": "c20a5af8f0d0aa39bbf5b47e8785d76983d243addb35cc2f07dd454d51d4781c",
+      "Config/CSF_GameCores.sql": "da3ffb28267ad507b5d63bbfa1edf51600b5ebd764aa0817b5d2a190df9d1bd6",
+      "Data/CSF_CityStateColors.sql": "87fe4349fe22669c65ad038f5d8110db88e4d206ced9ff4b78286a65faa48591",
+      "Data/CSF_CityStateConfig.xml": "7f519127ea7124f5c941d8f40df74660d72e64847c9436a1129a7b39d799965c",
+      "Data/CSF_CityStateCountRange.xml": "7994adbc7ea0517376716e02a623e366cfdc2778395dc884d448f15a2ec04453",
+      "Data/CSF_CityStatePicker.sql": "e301b9eb290f3771849b53fefeca70d006282acf9c51ecd3b126c2da1fdfb733",
+      "Data/CSF_CustomCityStates.sql": "ed482e336107226f6b614c5085a6888a54a6063398b9810ac2aa25831fc4c1a1",
+      "Data/CSF_Icons.xml": "70faf877d98ca7b3feaa5bdf71a8295e77b0e6ac3847bcf2ea316cf84512dfdc",
+      "Data/CSF_MapSizes.sql": "2df6b6aaca5beec583d730aba2979f9611fe5804945e8fd9741e3b06182af46a",
+      "Data/CSF_MapSizes.xml": "d192e826e5a492d061216c7783fa325f6da758c4b477bd5ef197daf53990d6fb",
+      "Data/CSF_Units.sql": "dd9367bc880511b653ef6e965590dccaba5a9d2bf1e7e05a0f76158c36e70d68",
+      "Lua/CSF_CreateCityState.lua": "7927ac7a2cdeeac3a65b767b03f0131db9a8f82f8329aa642eb7592164e122f9",
+      "Lua/CSF_Gameplay.lua": "d9e13a9806b44995a5487a79d66ab9817ca95fd4e93911bc32f0916af4b16b79",
+      "Readme/RUNTIME_API.en.md": "2797b20fa78c0b3fd0d5640fb4abdc945e66b337f0314547e6dc8aec0b89430a",
+      "Readme/RUNTIME_API.zh-CN.md": "f8bab6a733d4c192b397dbac34a40e8f684a45c62fd0d84fc099a5e1ac54286e",
+      "Text/CSF_CustomCityStates_Text.xml": "56d6edacb52d97865ff45aad80effcb153ab380daa863c3211e20ec62cac9473",
+      "Text/CSF_Text.xml": "39dee0f0cddeed113e5eb3b85fdebc0a298f8a3e3ab23753e6c546a0f5eaf380",
+      "UI/CSF_CityBannerPatch.lua": "abf9a8ec260ad9aae6aca8639953a275dac92ffa80a773119dd60ecf7cff1960",
+      "UI/CSF_CityStatesPatch.lua": "1296d5599aaa15cf4ceb14b079471dc00fa2e8197c21d9d1b62cee74c1d4bc0c",
+      "UI/CSF_CopyRegistry.lua": "0441bd5560d9b4ca7d489f1e7bae7bf4be1c0563f036493a34def1c7853ce520",
+      "UI/CSF_Panel.lua": "69af0ae5d8e784ca2330d95e2f260d166be4092b5b6d918bee2003c842fef582",
+      "UI/CSF_Panel.xml": "d4a435e2f1b3e8a2d3a8b8b223f70ba95e8149f9832706b5444d8dc21a0812da",
+      "UI/CSF_UICommon.lua": "7406e8d24a796b4abebb90aec5407a326e4d5d4bf4e45acf8bd20593006c2deb",
+      "UI/CSF_UnitFlagManager.lua": "a8a424127e22332e4053d24712f342e7ca46eef1392d20b71644aa69692dce5e",
+      "UI/CSF_UnitPanel.lua": "28e4bf7fbf8ddbc4d96bcd3d557bf1bcbe625c82b76f376cf43d757f1adc8d53",
+      "Binaries/Win64/Civ6DllLoader.winmm.runtime.dll": "6064065a488fff78df9d52c9fa39b9b7dd42f0633115d841bc5d03200cbd6263",
+      "Binaries/Win64/GameCore_XP2_Shell_FinalRelease.dll": "dba101f8a9b9733f4d61e144f89dfbe443f991d2df1716d67e30fdcb5368a808",
+      "Binaries/Win64/Plugins/GameCore/CityStateFounder.dll": "47837eb724ace9d64e9fcc34a5eb295aab36a27c761c63149abcae659afc4987"
+    }
+  },
+  "verification": {
+    "gameplay_db_copy": "PASS",
+    "lua_regression_assertions": 410,
+    "panel_tests": 21,
+    "package_tests": 8,
+    "online_status": "PASS",
+    "bilingual_title_and_description": "PASS",
+    "steam_subscription_sha256_verified": 32,
+    "in_game_v116": "USER_CONFIRMED",
+    "independent_multiplayer": "USER_CONFIRMED",
+    "multiplayer_acceptance": {
+      "date": "2026-11-22",
+      "source": "USER_TWO_PC_PLAYTEST_REPORT",
+      "scope": [
+        "Founding works in multiplayer",
+        "Founded city-states function as normal city-states in the tested game"
+      ],
+      "per_scenario_results": "NOT_REPORTED"
+    }
+  }
+}

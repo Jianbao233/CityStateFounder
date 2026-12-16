@@ -6,8 +6,11 @@
 #include <string>
 #include "csf_player_snapshot.h"
 #include "csf_log.h"
+#include "csf_native_profiles.h"
 namespace c6fw {
 namespace {
+const CsfNativeProfile* g_native_profile = nullptr;
+std::uintptr_t g_native_base = 0;
 void* g_get_instance_fn = nullptr;
 constexpr const char* kSetFieldExport = "?hksi_lua_setfield@@YAXPEAUlua_State@@HPEBD@Z";
 // LUA_GLOBALSINDEX (-10002) puts the table into the global environment.
@@ -87,17 +90,11 @@ bool lua_check_string(void* L, int idx, std::string* out) {
 //   C6FW.GetPlayerColor(PlayerConfigurations[slot])         -> number
 //   C6FW.SetPlayerColor(PlayerConfigurations[slot], color)  -> 1/nil
 // ---------------------------------------------------------------------------
-#if defined(C6FW_VARIANT) && C6FW_VARIANT == 2  // xp2
-constexpr uintptr_t kGetPlayerColorRva = 0x169E90;  // FUN_180169e90(cfg) -> uint
-constexpr uintptr_t kSetPlayerColorRva = 0x16B390;  // FUN_18016b390(cfg, uint)
 // ★ 2026-10-06【按槽位查配置】—— 绕开 GetInstance 转换失败的问题
 //   引擎自己的查法（FUN_180228580 里）：
 //       FUN_1807d0780()            -> 配置管理器（= FUN_180044dd0() + 0x948）
 //       FUN_1802209a0(mgr, index)  -> 数组查表拿配置
-#else
-constexpr uintptr_t kGetPlayerColorRva = 0;
-constexpr uintptr_t kSetPlayerColorRva = 0;
-#endif
+
 
 // ★★ 2026-10-07【按槽位查配置 —— 修正版】无条件声明（所有变体都要能编译）
 //
@@ -116,10 +113,8 @@ constexpr uintptr_t kSetPlayerColorRva = 0;
 //
 //   颜色属性：DAT_180b8d654，值 = ColorType 索引（0xffffffff=无效, 0=UNDEFINED,
 //   否则 FUN_180606270("COLOR_...") 的结果）。
-constexpr uintptr_t kCfgMgrRva   = 0x164C20;  // FUN_180164c20 -> DAT_180b8aa78
 constexpr uintptr_t kCfgArrayOff = 0x90;      // mgr + 0x90 = 数组基址指针
 constexpr uintptr_t kCfgStride   = 0x20;      // 每个 PlayerConfiguration 32 字节
-constexpr uintptr_t kStrToTypeRva = 0x606270; // FUN_180606270(const char*) -> uint
 constexpr int       kMaxPlayerSlot = 0x40;    // 引擎自己也是 0x40 上限
 
 void* g_cfg_mgr_fn = nullptr;
@@ -130,28 +125,28 @@ void* g_str_to_type_fn = nullptr;
 
 void resolve_player_color_helpers(HMODULE core) {
     if (!core) return;
-    if (kSetPlayerColorRva == 0) {
+    if (g_native_profile->rvas.kSetPlayerColorRva == 0) {
         c6fw_log("lua_bridge: player-color bridge skipped (XP2 only)");
         return;
     }
     if (!g_get_player_color_fn) {
         g_get_player_color_fn = reinterpret_cast<void*>(
-            reinterpret_cast<std::uintptr_t>(core) + kGetPlayerColorRva);
+            reinterpret_cast<std::uintptr_t>(core) + g_native_profile->rvas.kGetPlayerColorRva);
         c6fw_log("lua_bridge: GetPlayerColor resolved @ %p", g_get_player_color_fn);
     }
     if (!g_set_player_color_fn) {
         g_set_player_color_fn = reinterpret_cast<void*>(
-            reinterpret_cast<std::uintptr_t>(core) + kSetPlayerColorRva);
+            reinterpret_cast<std::uintptr_t>(core) + g_native_profile->rvas.kSetPlayerColorRva);
         c6fw_log("lua_bridge: SetPlayerColor resolved @ %p", g_set_player_color_fn);
     }
     if (!g_cfg_mgr_fn) {
         g_cfg_mgr_fn = reinterpret_cast<void*>(
-            reinterpret_cast<std::uintptr_t>(core) + kCfgMgrRva);
+            reinterpret_cast<std::uintptr_t>(core) + g_native_profile->rvas.kCfgMgrRva);
         c6fw_log("lua_bridge: CfgMgr(164c20) resolved @ %p", g_cfg_mgr_fn);
     }
     if (!g_str_to_type_fn) {
         g_str_to_type_fn = reinterpret_cast<void*>(
-            reinterpret_cast<std::uintptr_t>(core) + kStrToTypeRva);
+            reinterpret_cast<std::uintptr_t>(core) + g_native_profile->rvas.kStrToTypeRva);
         c6fw_log("lua_bridge: StrToType resolved @ %p", g_str_to_type_fn);
     }
     if (!g_cfg_by_idx_fn) {
@@ -632,100 +627,22 @@ int lua_get_native_slot_status(void* L) {
 // Native SetAlive/rebuild is used; the old manual list/alive writes are gone.
 // C6FW.ActivatePlayer(slot) -> 1/nil reports only this bridge's checked steps.
 // C6FW.HasGamePlayer(slot) -> 1/nil reports object presence only.
-#if defined(C6FW_VARIANT) && C6FW_VARIANT == 2  // xp2
-constexpr uintptr_t kGameObjGetterRva  = 0x306B80;  // FUN_180306b80() -> 游戏对象（返回 DAT_180b8e140）
-constexpr uintptr_t kActivatePlayerRva = 0x2F9350;  // conditional subsystem routine; verified input is Player*
-constexpr uintptr_t kRegisterPlayerRva = 0x3077C0;  // FUN_1803077c0(游戏对象, &结构体) 创建+初始化玩家
-constexpr uintptr_t kPublishPlayerReadyRva = 0x226E80; // official startup + clans +0x8E8 notification
-constexpr uintptr_t kGameContextPointerRva = 0xB8AA68;
-constexpr uintptr_t kSetAliveRebuildRva = 0x2FA9A0; // FUN_1802FA9A0(player, alive) + rebuild 23 lists
-constexpr uintptr_t kSlotStatusRva    = 0x16A2B0;  // FUN_18016A2B0(cfg) -> native dormant-slot status
-constexpr uintptr_t kSetSlotStatusRva = 0x16B840;  // FUN_18016B840(cfg, status)
-constexpr uintptr_t kInitializedRva   = 0x2F9850;  // FUN_1802F9850(player) -> +0x83A gate
-constexpr uintptr_t kClanIndexSourceRva = 0x1E5460; // FUN_1801E5460() -> official clan context entry
-constexpr uintptr_t kDefaultTypeIndexRva = 0x64E6C0; // official clan fallback: default type index
-constexpr uintptr_t kSetStartPositionRva = 0x2FAB60; // FUN_1802FAB60(player+0x778, player, xy)
-constexpr uintptr_t kNativeCityCreateRva = 0x2649F0; // FUN_1802649F0(cityManager,args,xy,flag)
-constexpr uintptr_t kEmptyBasicStringRva = 0x993B30; // EXP_GetEmptyBasicString()
-constexpr uintptr_t kBasicStringAssignRva = 0x993700; // FUN_180993700(&resident, text)
-constexpr uintptr_t kSetPlayerFieldRva = 0x2F9500;  // FUN_1802f9500(玩家对象) 事件订阅接线（转发 FUN_1802D6C40）
-constexpr uintptr_t kTurnTaskAssemblyRva = 0x401FA0; // FUN_180401FA0(*(Player+0x6B0)) 回合任务/事件装配
 // ⑥ 注册到子系统表（漏了这步 → InitUnit 会让游戏退出）
-constexpr uintptr_t kCtxDefaultRva     = 0x164FF0;  // FUN_180164ff0(上下文) -> 默认索引
-constexpr uintptr_t kSubsysSetRva      = 0x2C9B10;  // FUN_1802c9b10(子系统, 索引)
 // ⑦ 加入玩家列表
-constexpr uintptr_t kCheckARva         = 0x2F9790;  // FUN_1802f9790(玩家) -> bool
-constexpr uintptr_t kPlayerListAGetRva = 0x0E31A0;  // legacy player-list accessor; same RVA as clans manager getter
-constexpr uintptr_t kListAAddRva       = 0x0E4770;  // FUN_1800e4770(列表, 玩家)
-constexpr uintptr_t kCheckBRva         = 0x2F97F0;  // FUN_1802f97f0(玩家) -> bool
-constexpr uintptr_t kListBGetRva       = 0x1AD310;  // FUN_1801ad310() -> 列表
-constexpr uintptr_t kListBAddRva       = 0x1AD430;  // FUN_1801ad430(列表, 玩家)
 // Official Lua GetHandicapTypeID calls 0x169EE0. This record field is
 // HANDICAP, not civilization or Player+0xd8. Startup normalizes it through
 // the +0x948 table; clans passes the configuration value directly.
-constexpr uintptr_t kHandicapTypeRva         = 0x169EE0;  // PlayerConfiguration.GetHandicapTypeID backend
-constexpr uintptr_t kHandicapTableRva       = 0x7D0780;  // startup handicap normalization table (+0x948)
 // ★ 2026-10-07【文明等级属性】—— 引擎判定"是不是城邦"读的就是它：
 //   FUN_180169cd0(config) = 读配置属性 DAT_180b8d61c，返回其值（+8）
 //   0x2f9790 compares TRIBE; 0x2f97f0 compares FREE_CITIES, not CITY_STATE.
 //   注意：这个值**不是** FUN_180606270 那套字符串哈希，两套不通，只能直接读来比。
-constexpr uintptr_t kCivLevelRva       = 0x169CD0;  // FUN_180169cd0(配置) -> 文明等级值
 // Official random identity selector helpers.  These mutate a dormant
 // PlayerConfiguration; they are intentionally separate from ActivatePlayer.
-constexpr uintptr_t kSetLeaderTypeRva       = 0x16B660; // FUN_18016B660(cfg, LeaderType)
-constexpr uintptr_t kSetCivilizationTypeRva = 0x16B280; // FUN_18016B280(cfg, CivilizationType)
-constexpr uintptr_t kRefreshIdentityRva     = 0x16ABC0; // FUN_18016ABC0(cfg)
-constexpr uintptr_t kSetCivLevelRva         = 0x16B1B0; // WorldBuilder level string + hash setter
-constexpr uintptr_t kSetCivShortTextRva     = 0x16B260; // CIVILIZATION_SHORT_DESCRIPTION
-constexpr uintptr_t kSetCivLongTextRva      = 0x16B190; // CIVILIZATION_DESCRIPTION
-constexpr uintptr_t kSetCivAdjectiveRva    = 0x16ABA0; // CIVILIZATION_ADJECTIVE
 // Official Barbarian Clans conversion chain (XP2).  The game calls this from
 // ClansManager::DoTurnActivate: manager getter -> tribe entry -> conversion
 // worker.  It performs the player publication, identity/state preparation,
 // city creation and post-conversion cleanup as one engine-owned transaction.
-constexpr uintptr_t kClansManagerGetterRva  = 0x0E31A0; // FUN_1800E31A0()
-constexpr uintptr_t kClansTribeAtIndexRva   = 0x0E3200; // FUN_1800E3200(manager, index)
-constexpr uintptr_t kClansConvertRva        = 0x61FDD0; // FUN_18061FDD0(manager, tribe, aux, count)
-#else
-constexpr uintptr_t kGameObjGetterRva  = 0;
-constexpr uintptr_t kActivatePlayerRva = 0;
-constexpr uintptr_t kRegisterPlayerRva = 0;
-constexpr uintptr_t kPublishPlayerReadyRva = 0;
-constexpr uintptr_t kGameContextPointerRva = 0;
-constexpr uintptr_t kSetAliveRebuildRva = 0;
-constexpr uintptr_t kSlotStatusRva    = 0;
-constexpr uintptr_t kSetSlotStatusRva = 0;
-constexpr uintptr_t kInitializedRva   = 0;
-constexpr uintptr_t kClanIndexSourceRva = 0;
-constexpr uintptr_t kDefaultTypeIndexRva = 0;
-constexpr uintptr_t kSetStartPositionRva = 0;
-constexpr uintptr_t kNativeCityCreateRva = 0;
-constexpr uintptr_t kEmptyBasicStringRva = 0;
-constexpr uintptr_t kBasicStringAssignRva = 0;
-constexpr uintptr_t kSetPlayerFieldRva = 0;
-constexpr uintptr_t kTurnTaskAssemblyRva = 0;
-constexpr uintptr_t kCtxDefaultRva     = 0;
-constexpr uintptr_t kSubsysSetRva      = 0;
-constexpr uintptr_t kCheckARva         = 0;
-constexpr uintptr_t kPlayerListAGetRva = 0;
-constexpr uintptr_t kListAAddRva       = 0;
-constexpr uintptr_t kCheckBRva         = 0;
-constexpr uintptr_t kListBGetRva       = 0;
-constexpr uintptr_t kListBAddRva       = 0;
-constexpr uintptr_t kHandicapTypeRva         = 0;
-constexpr uintptr_t kHandicapTableRva       = 0;
-constexpr uintptr_t kCivLevelRva       = 0;
-constexpr uintptr_t kSetLeaderTypeRva       = 0;
-constexpr uintptr_t kSetCivilizationTypeRva = 0;
-constexpr uintptr_t kRefreshIdentityRva     = 0;
-constexpr uintptr_t kSetCivLevelRva         = 0;
-constexpr uintptr_t kSetCivShortTextRva     = 0;
-constexpr uintptr_t kSetCivLongTextRva      = 0;
-constexpr uintptr_t kSetCivAdjectiveRva    = 0;
-constexpr uintptr_t kClansManagerGetterRva  = 0;
-constexpr uintptr_t kClansTribeAtIndexRva   = 0;
-constexpr uintptr_t kClansConvertRva        = 0;
-#endif
+
 
 void* g_game_obj_getter_fn   = nullptr;
 void* g_publish_player_ready_fn = nullptr;
@@ -769,6 +686,11 @@ bool g_clans_diagnostic_ready     = false;
 bool native_signature_matches(void* address, const unsigned char* expected,
                               std::size_t size) {
     if (!address || !expected || !size) return false;
+    if (!g_native_profile || reinterpret_cast<std::uintptr_t>(address) < g_native_base) return false;
+    // Exact per-build bytes replace the historical inline signature literals.
+    expected = csf_profile_signature(g_native_profile,
+        reinterpret_cast<std::uintptr_t>(address) - g_native_base, size);
+    if (!expected) return false;
     __try {
         return std::memcmp(address, expected, size) == 0;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
@@ -815,7 +737,7 @@ int fail_activate_after_stage(void* cfg, int slot, bool alivePublished) {
 
 void resolve_csf_activate_helpers(HMODULE core) {
     if (!core) return;
-    if (kActivatePlayerRva == 0) {
+    if (g_native_profile->rvas.kActivatePlayerRva == 0) {
         c6fw_log("lua_bridge: player-activate bridge skipped (XP2 only)");
         return;
     }
@@ -823,15 +745,15 @@ void resolve_csf_activate_helpers(HMODULE core) {
         return reinterpret_cast<void*>(reinterpret_cast<std::uintptr_t>(core) + r);
     };
     if (!g_game_obj_getter_fn) {
-        g_game_obj_getter_fn = rva(kGameObjGetterRva);
+        g_game_obj_getter_fn = rva(g_native_profile->rvas.kGameObjGetterRva);
         c6fw_log("lua_bridge: GameObjGetter resolved @ %p", g_game_obj_getter_fn);
     }
     if (!g_register_player_fn) {
-        g_register_player_fn = rva(kRegisterPlayerRva);
+        g_register_player_fn = rva(g_native_profile->rvas.kRegisterPlayerRva);
         c6fw_log("lua_bridge: RegisterPlayer resolved @ %p", g_register_player_fn);
     }
-    g_publish_player_ready_fn = rva(kPublishPlayerReadyRva);
-    g_game_context_pointer = rva(kGameContextPointerRva);
+    g_publish_player_ready_fn = rva(g_native_profile->rvas.kPublishPlayerReadyRva);
+    g_game_context_pointer = rva(g_native_profile->rvas.kGameContextPointerRva);
     static const unsigned char publishReadySig[] = {
         0x40,0x53,0x55,0x41,0x56,0x48,0x83,0xEC,0x20,0x48,0x8B,0x59,0x08,0x4C,0x8B,0xF2};
     if (!native_signature_matches(g_publish_player_ready_fn,publishReadySig,sizeof(publishReadySig))) {
@@ -839,20 +761,20 @@ void resolve_csf_activate_helpers(HMODULE core) {
         g_game_context_pointer=nullptr;
     }
     if (!g_set_alive_rebuild_fn) {
-        g_set_alive_rebuild_fn = rva(kSetAliveRebuildRva);
+        g_set_alive_rebuild_fn = rva(g_native_profile->rvas.kSetAliveRebuildRva);
         c6fw_log("lua_bridge: SetAliveAndRebuild resolved @ %p", g_set_alive_rebuild_fn);
     }
-    if (!g_slot_status_fn) g_slot_status_fn = rva(kSlotStatusRva);
-    if (!g_set_slot_status_fn) g_set_slot_status_fn = rva(kSetSlotStatusRva);
-    if (!g_initialized_fn) g_initialized_fn = rva(kInitializedRva);
-    if (!g_clan_index_source_fn) g_clan_index_source_fn = rva(kClanIndexSourceRva);
-    if (!g_default_type_index_fn) g_default_type_index_fn = rva(kDefaultTypeIndexRva);
-    if (!g_set_start_position_fn) g_set_start_position_fn = rva(kSetStartPositionRva);
-    if (!g_native_city_create_fn) g_native_city_create_fn = rva(kNativeCityCreateRva);
-    if (!g_empty_basic_string_fn) g_empty_basic_string_fn = rva(kEmptyBasicStringRva);
-    if (!g_basic_string_assign_fn) g_basic_string_assign_fn = rva(kBasicStringAssignRva);
+    if (!g_slot_status_fn) g_slot_status_fn = rva(g_native_profile->rvas.kSlotStatusRva);
+    if (!g_set_slot_status_fn) g_set_slot_status_fn = rva(g_native_profile->rvas.kSetSlotStatusRva);
+    if (!g_initialized_fn) g_initialized_fn = rva(g_native_profile->rvas.kInitializedRva);
+    if (!g_clan_index_source_fn) g_clan_index_source_fn = rva(g_native_profile->rvas.kClanIndexSourceRva);
+    if (!g_default_type_index_fn) g_default_type_index_fn = rva(g_native_profile->rvas.kDefaultTypeIndexRva);
+    if (!g_set_start_position_fn) g_set_start_position_fn = rva(g_native_profile->rvas.kSetStartPositionRva);
+    if (!g_native_city_create_fn) g_native_city_create_fn = rva(g_native_profile->rvas.kNativeCityCreateRva);
+    if (!g_empty_basic_string_fn) g_empty_basic_string_fn = rva(g_native_profile->rvas.kEmptyBasicStringRva);
+    if (!g_basic_string_assign_fn) g_basic_string_assign_fn = rva(g_native_profile->rvas.kBasicStringAssignRva);
     if (!g_set_player_field_fn) {
-        g_set_player_field_fn = rva(kSetPlayerFieldRva);
+        g_set_player_field_fn = rva(g_native_profile->rvas.kSetPlayerFieldRva);
         c6fw_log("lua_bridge: SetPlayerField resolved @ %p", g_set_player_field_fn);
     }
     // FUN_180401FA0 assembles the per-player turn-task/event subscriptions.
@@ -861,7 +783,7 @@ void resolve_csf_activate_helpers(HMODULE core) {
     // RVA 0x401FA0, pefile .text mapping), not guessed from the decompiler.
     // A reissued GameCore must fail closed instead of calling a nearby function.
     if (!g_turn_task_assembly_fn) {
-        g_turn_task_assembly_fn = rva(kTurnTaskAssemblyRva);
+        g_turn_task_assembly_fn = rva(g_native_profile->rvas.kTurnTaskAssemblyRva);
     }
     static const unsigned char kTurnTaskAssemblySignature[] = {
         0x4C, 0x8B, 0xDC, 0x49, 0x89, 0x7B, 0x20, 0x55,
@@ -873,38 +795,38 @@ void resolve_csf_activate_helpers(HMODULE core) {
     if (!native_signature_matches(g_turn_task_assembly_fn,
                                   kTurnTaskAssemblySignature,
                                   sizeof(kTurnTaskAssemblySignature))) {
-        c6fw_log("lua_bridge: turn-task assembly 0x401FA0 signature mismatch; InitializeCityStateTurnTasks disabled");
+        c6fw_log("lua_bridge: turn-task assembly signature mismatch; InitializeCityStateTurnTasks disabled");
         g_turn_task_assembly_fn = nullptr;
     } else {
-        c6fw_log("lua_bridge: turn-task assembly 0x401FA0 verified @ %p",
+        c6fw_log("lua_bridge: turn-task assembly verified @ %p",
                  g_turn_task_assembly_fn);
     }
     if (!g_activate_player_fn) {
-        g_activate_player_fn = rva(kActivatePlayerRva);
+        g_activate_player_fn = rva(g_native_profile->rvas.kActivatePlayerRva);
         c6fw_log("lua_bridge: ActivatePlayer resolved @ %p", g_activate_player_fn);
     }
     // ⑥⑦ 收尾两步（漏了会让 InitUnit 崩）
-    if (!g_ctx_default_fn)    g_ctx_default_fn    = rva(kCtxDefaultRva);
-    if (!g_subsys_set_fn)     g_subsys_set_fn     = rva(kSubsysSetRva);
-    if (!g_check_a_fn)        g_check_a_fn        = rva(kCheckARva);
-    if (!g_list_a_get_fn)     g_list_a_get_fn     = rva(kPlayerListAGetRva);
-    if (!g_list_a_add_fn)     g_list_a_add_fn     = rva(kListAAddRva);
-    if (!g_check_b_fn)        g_check_b_fn        = rva(kCheckBRva);
-    if (!g_list_b_get_fn)     g_list_b_get_fn     = rva(kListBGetRva);
-    if (!g_list_b_add_fn)     g_list_b_add_fn     = rva(kListBAddRva);
-    if (!g_handicap_type_fn)        g_handicap_type_fn        = rva(kHandicapTypeRva);
-    if (!g_handicap_table_fn)      g_handicap_table_fn      = rva(kHandicapTableRva);
-    if (!g_civ_level_fn)      g_civ_level_fn      = rva(kCivLevelRva);
-    if (!g_set_leader_type_fn)       g_set_leader_type_fn       = rva(kSetLeaderTypeRva);
-    if (!g_set_civilization_type_fn) g_set_civilization_type_fn = rva(kSetCivilizationTypeRva);
-    if (!g_refresh_identity_fn)      g_refresh_identity_fn      = rva(kRefreshIdentityRva);
-    if (!g_set_civ_level_fn)         g_set_civ_level_fn          = rva(kSetCivLevelRva);
-    if (!g_set_civ_short_text_fn)    g_set_civ_short_text_fn     = rva(kSetCivShortTextRva);
-    if (!g_set_civ_long_text_fn)     g_set_civ_long_text_fn      = rva(kSetCivLongTextRva);
-    if (!g_set_civ_adjective_fn)     g_set_civ_adjective_fn      = rva(kSetCivAdjectiveRva);
-    if (!g_clans_manager_getter_fn)  g_clans_manager_getter_fn  = rva(kClansManagerGetterRva);
-    if (!g_clans_tribe_at_index_fn)  g_clans_tribe_at_index_fn  = rva(kClansTribeAtIndexRva);
-    if (!g_clans_convert_fn)         g_clans_convert_fn         = rva(kClansConvertRva);
+    if (!g_ctx_default_fn)    g_ctx_default_fn    = rva(g_native_profile->rvas.kCtxDefaultRva);
+    if (!g_subsys_set_fn)     g_subsys_set_fn     = rva(g_native_profile->rvas.kSubsysSetRva);
+    if (!g_check_a_fn)        g_check_a_fn        = rva(g_native_profile->rvas.kCheckARva);
+    if (!g_list_a_get_fn)     g_list_a_get_fn     = rva(g_native_profile->rvas.kPlayerListAGetRva);
+    if (!g_list_a_add_fn)     g_list_a_add_fn     = rva(g_native_profile->rvas.kListAAddRva);
+    if (!g_check_b_fn)        g_check_b_fn        = rva(g_native_profile->rvas.kCheckBRva);
+    if (!g_list_b_get_fn)     g_list_b_get_fn     = rva(g_native_profile->rvas.kListBGetRva);
+    if (!g_list_b_add_fn)     g_list_b_add_fn     = rva(g_native_profile->rvas.kListBAddRva);
+    if (!g_handicap_type_fn)        g_handicap_type_fn        = rva(g_native_profile->rvas.kHandicapTypeRva);
+    if (!g_handicap_table_fn)      g_handicap_table_fn      = rva(g_native_profile->rvas.kHandicapTableRva);
+    if (!g_civ_level_fn)      g_civ_level_fn      = rva(g_native_profile->rvas.kCivLevelRva);
+    if (!g_set_leader_type_fn)       g_set_leader_type_fn       = rva(g_native_profile->rvas.kSetLeaderTypeRva);
+    if (!g_set_civilization_type_fn) g_set_civilization_type_fn = rva(g_native_profile->rvas.kSetCivilizationTypeRva);
+    if (!g_refresh_identity_fn)      g_refresh_identity_fn      = rva(g_native_profile->rvas.kRefreshIdentityRva);
+    if (!g_set_civ_level_fn)         g_set_civ_level_fn          = rva(g_native_profile->rvas.kSetCivLevelRva);
+    if (!g_set_civ_short_text_fn)    g_set_civ_short_text_fn     = rva(g_native_profile->rvas.kSetCivShortTextRva);
+    if (!g_set_civ_long_text_fn)     g_set_civ_long_text_fn      = rva(g_native_profile->rvas.kSetCivLongTextRva);
+    if (!g_set_civ_adjective_fn)     g_set_civ_adjective_fn      = rva(g_native_profile->rvas.kSetCivAdjectiveRva);
+    if (!g_clans_manager_getter_fn)  g_clans_manager_getter_fn  = rva(g_native_profile->rvas.kClansManagerGetterRva);
+    if (!g_clans_tribe_at_index_fn)  g_clans_tribe_at_index_fn  = rva(g_native_profile->rvas.kClansTribeAtIndexRva);
+    if (!g_clans_convert_fn)         g_clans_convert_fn         = rva(g_native_profile->rvas.kClansConvertRva);
 
     // These three new calls are guarded by byte signatures from the pinned
     // XP2 disassembly. A changed game build fails closed instead of invoking
@@ -1239,7 +1161,7 @@ int lua_get_player_snapshot(void* L) {
         reinterpret_cast<std::uintptr_t>(gameObj), targetSlot,
         reinterpret_cast<std::uintptr_t>(targetPlayer), csf_snapshot_reader);
     TurnTaskView turnTasks{};
-    const bool turnTasksRead = kTurnTaskAssemblyRva != 0 &&
+    const bool turnTasksRead = g_native_profile->rvas.kTurnTaskAssemblyRva != 0 &&
         read_player_turn_tasks(targetPlayer, &turnTasks);
     g_createtable(L, 0, 44);
 
@@ -1949,7 +1871,7 @@ void resolve_hks_api(HMODULE core) {
         get("?hksi_lua_tonumber@@YANPEAUlua_State@@H@Z"));
     g_pushnumber = reinterpret_cast<FnPushNumber>(
         get("?hksi_lua_pushnumber@@YAXPEAUlua_State@@N@Z"));
-    g_get_instance_fn = reinterpret_cast<void*>(reinterpret_cast<uintptr_t>(core) + 0x15D60);
+    g_get_instance_fn = reinterpret_cast<void*>(reinterpret_cast<uintptr_t>(core) + g_native_profile->rvas.kGetInstanceRva);
     resolve_player_color_helpers(core);
     resolve_csf_activate_helpers(core);
     if (!g_setfield || !g_pushint || !g_pushcclosure || !g_createtable) {
@@ -2029,7 +1951,22 @@ void register_csf(void* L, const char* env_tag) {
     c6fw_log("CSF shared bridge registered (%s, L=%p)", env_tag, L);
 }
 } // anonymous namespace
-bool csf_bridge_prepare(HMODULE core) {
+bool csf_bridge_prepare(HMODULE core, const CsfNativeProfile* profile) {
+    if (!core || !csf_known_profile(profile) || g_native_profile) return false;
+    // Validate every profiled entry before resolving or invoking native code.
+    g_native_profile = profile;
+    g_native_base = reinterpret_cast<std::uintptr_t>(core);
+    for (std::size_t i = 0; i < profile->signature_count; ++i) {
+        const auto& entry = profile->signatures[i];
+        if (!native_signature_matches(reinterpret_cast<void*>(g_native_base + entry.rva), entry.bytes, 48)) {
+            c6fw_log("native profile %s rejected at RVA 0x%llX", profile->build,
+                      static_cast<unsigned long long>(entry.rva));
+            g_native_profile = nullptr;
+            g_native_base = 0;
+            return false;
+        }
+    }
+    c6fw_log("native profile %s: all %zu entry signatures verified", profile->build, profile->signature_count);
     resolve_hks_api(core);
     return g_setfield && g_pushint && g_pushcclosure && g_createtable &&
            g_pushfstring && g_gettop && g_tolstring && g_pushnil &&

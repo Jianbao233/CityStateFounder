@@ -1,0 +1,74 @@
+{
+  "version": "1.1.7",
+  "mod_version": 117,
+  "game": {
+    "steam_app_id": 289070,
+    "platform": "Windows",
+    "ruleset": "Gathering Storm",
+    "target_steam_build": 26595377
+  },
+  "loader": {
+    "version": "1.0.7",
+    "entry": "WINMM",
+    "format": 2,
+    "plugin_version": "1.1.4",
+    "same_binaries_as": "1.1.6"
+  },
+  "workshop": {
+    "item_id": 3808178854,
+    "visibility": "public",
+    "published_at": "2026-11-23T01:22:44+08:00",
+    "content_manifest_id": "2932735660402713637",
+    "titles": {
+      "english": "City-State Founder v1.1.7",
+      "schinese": "城邦缔造者 v1.1.7"
+    }
+  },
+  "payload": {
+    "files": 27,
+    "bytes": 8119399,
+    "archive": "CityStateFounder_v1.1.7_workshop_20261123.zip",
+    "archive_sha256": "982cc062fb39c2fe9afa193674b8250bfeaf9803ce12280e458e3a55ff63f246",
+    "files_sha256": {
+      "BUILD_MANIFEST.json": "2576ca2659e18a05cb37035801b123001848ab14787db84762ab411d49076b16",
+      "CityStateFounder.modinfo": "518602ade7796372e8a86d15c0194fbb524de100595b4cc2977e24b91097cd9d",
+      "LICENSE.txt": "affc4a1e30f36e86f7ec131818cf2c74c269b218d56da43735a38743b9c00a1e",
+      "README_TEST.zh-CN.md": "30993f66a06897706e73989a66da75a31d628186c10bba5f3359b045e58713db",
+      "THIRD_PARTY_NOTICES.txt": "c20a5af8f0d0aa39bbf5b47e8785d76983d243addb35cc2f07dd454d51d4781c",
+      "Config/CSF_GameCores.sql": "da3ffb28267ad507b5d63bbfa1edf51600b5ebd764aa0817b5d2a190df9d1bd6",
+      "Data/CSF_CityStateCountRange.xml": "7994adbc7ea0517376716e02a623e366cfdc2778395dc884d448f15a2ec04453",
+      "Data/CSF_Icons.xml": "70faf877d98ca7b3feaa5bdf71a8295e77b0e6ac3847bcf2ea316cf84512dfdc",
+      "Data/CSF_MapSizes.sql": "2df6b6aaca5beec583d730aba2979f9611fe5804945e8fd9741e3b06182af46a",
+      "Data/CSF_MapSizes.xml": "d192e826e5a492d061216c7783fa325f6da758c4b477bd5ef197daf53990d6fb",
+      "Data/CSF_Units.sql": "dd9367bc880511b653ef6e965590dccaba5a9d2bf1e7e05a0f76158c36e70d68",
+      "Lua/CSF_CreateCityState.lua": "7927ac7a2cdeeac3a65b767b03f0131db9a8f82f8329aa642eb7592164e122f9",
+      "Lua/CSF_Gameplay.lua": "d9e13a9806b44995a5487a79d66ab9817ca95fd4e93911bc32f0916af4b16b79",
+      "Readme/RUNTIME_API.en.md": "2797b20fa78c0b3fd0d5640fb4abdc945e66b337f0314547e6dc8aec0b89430a",
+      "Readme/RUNTIME_API.zh-CN.md": "f8bab6a733d4c192b397dbac34a40e8f684a45c62fd0d84fc099a5e1ac54286e",
+      "Text/CSF_Text.xml": "3f665d3f10799e428f1042f299d9cb0479d1494014d04c46d479dede5268bbf5",
+      "UI/CSF_CityBannerPatch.lua": "abf9a8ec260ad9aae6aca8639953a275dac92ffa80a773119dd60ecf7cff1960",
+      "UI/CSF_CityStatesPatch.lua": "1296d5599aaa15cf4ceb14b079471dc00fa2e8197c21d9d1b62cee74c1d4bc0c",
+      "UI/CSF_CopyRegistry.lua": "0441bd5560d9b4ca7d489f1e7bae7bf4be1c0563f036493a34def1c7853ce520",
+      "UI/CSF_Panel.lua": "69af0ae5d8e784ca2330d95e2f260d166be4092b5b6d918bee2003c842fef582",
+      "UI/CSF_Panel.xml": "d4a435e2f1b3e8a2d3a8b8b223f70ba95e8149f9832706b5444d8dc21a0812da",
+      "UI/CSF_UICommon.lua": "7406e8d24a796b4abebb90aec5407a326e4d5d4bf4e45acf8bd20593006c2deb",
+      "UI/CSF_UnitFlagManager.lua": "a8a424127e22332e4053d24712f342e7ca46eef1392d20b71644aa69692dce5e",
+      "UI/CSF_UnitPanel.lua": "28e4bf7fbf8ddbc4d96bcd3d557bf1bcbe625c82b76f376cf43d757f1adc8d53",
+      "Binaries/Win64/Civ6DllLoader.winmm.runtime.dll": "6064065a488fff78df9d52c9fa39b9b7dd42f0633115d841bc5d03200cbd6263",
+      "Binaries/Win64/GameCore_XP2_Shell_FinalRelease.dll": "dba101f8a9b9733f4d61e144f89dfbe443f991d2df1716d67e30fdcb5368a808",
+      "Binaries/Win64/Plugins/GameCore/CityStateFounder.dll": "47837eb724ace9d64e9fcc34a5eb295aab36a27c761c63149abcae659afc4987"
+    }
+  },
+  "verification": {
+    "configuration_and_gameplay_db_copy": "PASS",
+    "lua_regression_assertions": 410,
+    "panel_tests": 21,
+    "package_tests": 8,
+    "uploader_validate": "PASS",
+    "online_status": "PASS",
+    "bilingual_title_and_description": "PASS",
+    "steam_subscription_sha256_verified": 27,
+    "in_game_v117": "SKIPPED_AT_USER_REQUEST",
+    "saves_containing_removed_city_states": "NOT_RUN"
+  }
+}

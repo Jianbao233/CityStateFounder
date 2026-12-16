@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<Mod id="DE55664B-313E-451F-9488-23F168359B9D" version="112">
+<Mod id="DE55664B-313E-451F-9488-23F168359B9D" version="117">
   <Properties>
     <Name>LOC_CSF_MOD_NAME</Name>
     <Description>LOC_CSF_MOD_DESCRIPTION</Description>
@@ -18,8 +18,8 @@
          CCB 系列的 <Name> 直接写明文，所以它们不需要。） -->
   <LocalizedText>
     <Text id="LOC_CSF_MOD_NAME">
-      <en_US>City-State Founder v1.1.2</en_US>
-      <zh_Hans_CN>城邦缔造者 v1.1.2</zh_Hans_CN>
+      <en_US>City-State Founder v1.1.7</en_US>
+      <zh_Hans_CN>城邦缔造者 v1.1.7</zh_Hans_CN>
     </Text>
     <Text id="LOC_CSF_MOD_TEASER">
       <en_US>Found City-States wherever you want.</en_US>
@@ -96,21 +96,6 @@
       <File>Data/CSF_Icons.xml</File>
     </UpdateIcons>
 
-    <!-- ⭐ 城邦"官方级"数据（2026-10-04）—— 以下全是【配置库】，必须挂 FrontEndActions
-         参考工坊 3591345334「Modder群友城邦小合集」的 Picker.sql / Colors.sql / Config.xml
-         缺这三样 → 城邦面板显示 unknownType、加成文案空白、旗标没颜色。
-         注：本条注释刻意不写尖括号标签，否则会被静态审计器的正则误当成真实引用。 -->
-    <UpdateDatabase id="CSF_CityStateConfig">
-      <Properties>
-        <LoadOrder>100</LoadOrder>
-      </Properties>
-      <File>Data/CSF_CityStatePicker.sql</File>
-      <File>Data/CSF_CityStateConfig.xml</File>
-    </UpdateDatabase>
-    <UpdateText id="CSF_CustomCityStates_Text_FE">
-      <File>Text/CSF_CustomCityStates_Text.xml</File>
-    </UpdateText>
-
     <!-- ⛔ 【已整块移除，2026-10-15】"开局硬写 CITY_STATE_COUNT = 48" 实验的注册
          原来的三处注册（现在都不存在了）：
            ① ReplaceUIScript id="CSF_EXP_REPLACE_ADVANCEDSETUP"
@@ -146,38 +131,12 @@
       <File>Data/CSF_Units.sql</File>
     </UpdateDatabase>
 
-    <!-- ⭐⭐ 「能力重复、名字不同」的自定义城邦
-         原理：城邦能力由 LeaderTraits 承载 —— 各城邦名字/领袖不同，
-               但指向【同一个 Trait】→ 能力完全相同、名字各自独立。
-         数据模型依据：实机数据库反查（docs/DLL版_调研设计与计划.md 附录 E）。
-         SQL 由 tools/_gen_custom_cs.py 生成，加城邦改那个脚本即可。
-         LoadOrder 取高值，确保晚于其它 mod 的城邦改动。 -->
-    <!-- Custom civilizations are independent database entries, not proof
-         that runtime cloning of the original civilization works. -->
-    <UpdateDatabase id="CSF_CustomCityStates" criteria="CSF_XP2">
-      <Properties>
-        <LoadOrder>2100000</LoadOrder>
-      </Properties>
-      <File>Data/CSF_CustomCityStates.sql</File>
-    </UpdateDatabase>
-    <!-- ⭐ 颜色（2026-10-04 修正）：PlayerColors 表在【玩法库】（DebugGameplay.sqlite），
-         不是配置库！所以这条必须挂 InGameActions，不能用 FrontEndActions 的 UpdateColors。
-         （实测：挂 FrontEndActions 时 PlayerColors 里 0 行 → 城邦没颜色） -->
-    <UpdateDatabase id="CSF_CityStateColors" criteria="CSF_XP2">
-      <Properties>
-        <LoadOrder>2100002</LoadOrder>
-      </Properties>
-      <File>Data/CSF_CityStateColors.sql</File>
-    </UpdateDatabase>
     <!-- v1.0.5: removed the legacy duplicate self-pair registration.
          Native consumers use this relation for exclusion, not permission.
          Keep the old source as history; do not load the research SQL. -->
 
     <UpdateText id="CSF_Text_IG" criteria="CSF_XP2">
       <File>Text/CSF_Text.xml</File>
-    </UpdateText>
-    <UpdateText id="CSF_CustomCityStates_Text_IG" criteria="CSF_XP2">
-      <File>Text/CSF_CustomCityStates_Text.xml</File>
     </UpdateText>
 
     <!-- ⭐ 单位图标（复用开拓者的图）—— 必须同时注册在 InGame，
@@ -346,11 +305,6 @@
          三者原本只为配合上面那些实验/覆盖用的 ImportFiles 与 ReplaceUIScript 才需要进 VFS；
          那些注册已全部移除，所以这里也不再声明 —— 保证它们【永远不会被加载】。 -->
     <File>Data/CSF_Units.sql</File>
-    <File>Data/CSF_CustomCityStates.sql</File>
-    <File>Data/CSF_CityStatePicker.sql</File>
-    <File>Data/CSF_CityStateColors.sql</File>
-    <File>Data/CSF_CityStateConfig.xml</File>
-    <File>Text/CSF_CustomCityStates_Text.xml</File>
     <File>Lua/CSF_Gameplay.lua</File>
     <File>UI/CSF_Panel.xml</File>
     <File>UI/CSF_Panel.lua</File>

@@ -50,8 +50,16 @@ FORBIDDEN_ACTIVE = (
     "BBM_AssignStartingPlots.lua",
     "BBM_CivilizationAssign.lua",
     "CSF_DuplicateCityStates.sql",
+    "CSF_CityStateConfig.xml",
+    "CSF_CityStatePicker.sql",
+    "CSF_CityStateColors.sql",
+    "CSF_CustomCityStates.sql",
+    "CSF_CustomCityStates_Text.xml",
 )
-FORBIDDEN_ID_PREFIX = ("CSF_EXP_", "CSF_CCB_FIX_", "CSF_DuplicateCityStates")
+FORBIDDEN_ID_PREFIX = (
+    "CSF_EXP_", "CSF_CCB_FIX_", "CSF_DuplicateCityStates",
+    "CSF_CityStateConfig", "CSF_CityStateColors", "CSF_CustomCityStates",
+)
 
 # 摘除实验注册后应当剩下的动作集合（精确比对，防止误删正常注册）
 EXPECTED_FE = (
@@ -61,15 +69,10 @@ EXPECTED_FE = (
     ("UpdateText", "CSF_Text_FE"),
     ("UpdateDatabase", "CSF_MapSizes"),
     ("UpdateIcons", "CSF_Icons_FE"),
-    ("UpdateDatabase", "CSF_CityStateConfig"),
-    ("UpdateText", "CSF_CustomCityStates_Text_FE"),
 )
 EXPECTED_IG = (
     ("UpdateDatabase", "CSF_Units"),
-    ("UpdateDatabase", "CSF_CustomCityStates"),
-    ("UpdateDatabase", "CSF_CityStateColors"),
     ("UpdateText", "CSF_Text_IG"),
-    ("UpdateText", "CSF_CustomCityStates_Text_IG"),
     ("UpdateIcons", "CSF_Icons_IG"),
     ("AddGameplayScripts", "CSF_Gameplay"),
     ("AddGameplayScripts", "CSF_CreateCityState"),
@@ -140,12 +143,12 @@ def check_modinfo_registration(modinfo: Path | None = None) -> tuple[list[tuple[
     texts = [(el.tag, (el.text or "").strip()) for el in root.iter() if (el.text or "").strip()]
     hits = [(t, x) for (t, x) in texts if any(f in x for f in FORBIDDEN_ACTIVE)]
     out.append((
-        "没有可执行引用指向开局实验、BBM 覆盖或旧副本白名单",
+        "没有可执行引用指向开局实验、BBM 覆盖、旧副本白名单或测试城邦",
         not hits,
         "命中=" + repr(hits) if hits else "无（含顶层 Files 列表）",
     ))
 
-    # 被摘掉的三条必须确实不在 Files 列表里
+    # 退役文件不能以 VFS 文件或动作输入重新进入包体。
     file_texts = {
         (el.text or "").strip().replace("\\", "/")
         for el in root.iter()

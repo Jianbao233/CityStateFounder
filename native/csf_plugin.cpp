@@ -8,7 +8,7 @@
 #include "csf_supported_cores.h"
 
 namespace c6fw {
-bool csf_bridge_prepare(HMODULE core);
+bool csf_bridge_prepare(HMODULE core, const CsfNativeProfile* profile);
 void csf_bridge_gameplay(void* L);
 void csf_bridge_ui(void* L);
 }
@@ -35,19 +35,19 @@ void init_log() {
     wcscat_s(log_path, L"\\CSFNative.log");
 }
 
-bool pinned_core(HMODULE core) {
+const CsfNativeProfile* pinned_core(HMODULE core) {
     wchar_t path[MAX_PATH] = {}, exe[MAX_PATH] = {}, expected[MAX_PATH] = {};
     if (!core || !GetModuleFileNameW(core, path, MAX_PATH) ||
-        !GetModuleFileNameW(nullptr, exe, MAX_PATH)) return false;
+        !GetModuleFileNameW(nullptr, exe, MAX_PATH)) return nullptr;
     auto slash = wcsrchr(exe, L'\\');
-    if (!slash) return false;
+    if (!slash) return nullptr;
     *slash = 0;
     wcscat_s(exe, L"\\..\\..\\..\\DLC\\Expansion2\\Binaries\\Win64\\GameCore_XP2_FinalRelease.dll");
     if (!GetFullPathNameW(exe, MAX_PATH, expected, nullptr) ||
-        CompareStringOrdinal(path, -1, expected, -1, TRUE) != CSTR_EQUAL) return false;
+        CompareStringOrdinal(path, -1, expected, -1, TRUE) != CSTR_EQUAL) return nullptr;
     HANDLE file = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ, nullptr,
                               OPEN_EXISTING, FILE_FLAG_SEQUENTIAL_SCAN, nullptr);
-    if (file == INVALID_HANDLE_VALUE) return false;
+    if (file == INVALID_HANDLE_VALUE) return nullptr;
     BCRYPT_ALG_HANDLE algorithm = nullptr;
     BCRYPT_HASH_HANDLE hash = nullptr;
     unsigned char digest[32] = {}, buffer[65536];
@@ -67,7 +67,7 @@ bool pinned_core(HMODULE core) {
     for (int i = 0; i < 32; ++i) sprintf_s(hex + i * 2, 3, "%02x", digest[i]);
     c6fw_log("official XP2 path=%ls sha256=%s pin=%s", path, hex,
               ok && csf_supported_core(hex) ? "PASS" : "FAIL");
-    return ok && csf_supported_core(hex);
+    return ok ? csf_native_profile(hex) : nullptr;
 }
 }
 
@@ -100,14 +100,15 @@ extern "C" __declspec(dllexport) int OnLoad(const HookContext* context) {
     auto api = HookAPI_Resolve(context);
     if (!api->RegisterGameCoreScriptForGamePlay || !api->RegisterGameCoreScriptForUI) return 0;
     HMODULE core = GetModuleHandleW(L"GameCore_XP2_FinalRelease.dll");
-    if (!pinned_core(core) || !c6fw::csf_bridge_prepare(core)) {
+    const auto* profile = pinned_core(core);
+    if (!profile || !c6fw::csf_bridge_prepare(core, profile)) {
         c6fw_log("OnLoad rejected: unsupported official core or incomplete native bridge");
         return 0;
     }
     api->RegisterGameCoreScriptForGamePlay(c6fw::csf_bridge_gameplay);
     api->RegisterGameCoreScriptForUI(c6fw::csf_bridge_ui);
     loaded = true;
-    c6fw_log("OnLoad ready v1.1.2; script hooks owned by shared Loader");
+    c6fw_log("OnLoad ready v1.1.4; script hooks owned by shared Loader");
     return 1;
 }
 

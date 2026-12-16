@@ -196,6 +196,28 @@ local function make_player(id, alive)
     function P:GetCities()
         local c = {};
         function c:GetCount() return #live_cities(P._id) end
+        if not W.location_missing then
+            function c:IsValidFoundLocation(x, y)
+                W.location_calls = W.location_calls or {};
+                W.location_calls[#W.location_calls+1] = {owner=P._id,x=x,y=y};
+                if W.location_throw then error("native location query failed"); end
+                if W.location_nonboolean then return 1; end
+                if W.location_override ~= nil then return W.location_override; end
+                local k = key2(x,y);
+                if x<0 or y<0 or x>=W.gw or y>=W.gh then return false; end
+                if W.plot_water[k] or W.plot_mountain[k] or W.plot_feature[k]==1 then return false; end
+                if W.plot_owner[k] and W.plot_owner[k]~=-1 and W.plot_owner[k]~=P._id then return false; end
+                local range=3;
+                if GameInfo.GlobalParameters and GameInfo.GlobalParameters.CITY_MIN_RANGE then
+                    range=tonumber(GameInfo.GlobalParameters.CITY_MIN_RANGE.Value) or range;
+                end
+                for _,city in ipairs(W.cities) do
+                    if math.max(math.abs(x-city._x),math.abs(y-city._y))<=range then return false; end
+                end
+                return true;
+            end
+        end
+
         function c:Members() return ipairs(live_cities(P._id)) end
         function c:Create(x, y)
             W.calls.create[#W.calls.create + 1] = { player = P._id, x = x, y = y };
@@ -253,7 +275,13 @@ local function make_plot(x, y)
         if o == nil then return -1 end
         return o;
     end
-    function p:SetOwner(o) W.plot_owner[k] = o end
+    function p:SetOwner(o, city)
+        if W.owner_clear_silent and o == -1 then return; end
+        W.plot_owner[k] = o;
+        if W.owner_clear_throw_after and o == -1 then error("owner changed before exception"); end
+        W.owner_calls=W.owner_calls or {};
+        W.owner_calls[#W.owner_calls+1]={owner=o,city=city};
+    end
     function p:IsWater() return W.plot_water[k] == true end
     function p:IsMountain() return W.plot_mountain[k] == true end
     function p:GetFeatureType()
@@ -286,6 +314,11 @@ local function install_env()
     };
 
     Cities = {
+        GetPlotPurchaseCity = function(plot)
+            if W.purchase_city_missing then return nil; end
+            return make_city(plot:GetOwner(),2,2);
+        end,
+
         GetCityInPlot = function(x, y)
             for _, c in ipairs(W.cities) do
                 if c._x == x and c._y == y then return c end
@@ -789,7 +822,7 @@ local function T2_invalid_plot()
     local ok, reason = found(E, TARGET_CIV, 10, 10, envoy and envoy:GetID() or nil, 0);
 
     check("T2.1 非法地块不返回成功", ok ~= true, "ok=" .. tostring(ok));
-    check_eq("T2.2 原因 = water", tostring(reason), "water");
+    check_eq("T2.2 原因 = water", tostring(reason), "native_invalid_location");
     check("T2.3 没有激活槽（激活必须在校验之后）",
           W.calls.activate == 0, "activate=" .. tostring(W.calls.activate));
     check("T2.4 没有消耗使节", W.calls.kill == 0, "kill=" .. tostring(W.calls.kill));
@@ -1022,10 +1055,10 @@ local function T7_queue_duplicate_and_reentrancy()
 
     -- 同回合再来一次（正常事件推进）：限流器必须拒绝
     HOOKS.gce();
-    check("T7.6 同回合第二次请求被限流（one_per_turn）",
-          W.broadcast[#W.broadcast] ~= nil and tostring(W.broadcast[#W.broadcast].reason) == "one_per_turn",
+    check("T7.6 相邻的第二次请求由引擎地点规则拒绝",
+          W.broadcast[#W.broadcast] ~= nil and tostring(W.broadcast[#W.broadcast].reason) == "native_invalid_location",
           "last_reason=" .. tostring(W.broadcast[#W.broadcast] and W.broadcast[#W.broadcast].reason));
-    check("T7.7 限流后仍然只有 1 座城",
+    check("T7.7 违法地点不会产生第二座城",
           #W.calls.create == 1, "create=" .. tostring(#W.calls.create));
 end
 
@@ -1098,7 +1131,7 @@ local function T9_success_once()
 
     -- 同回合再提交一次 → 必须被限流，且不再建城
     local ok2, reason2 = found(E, TARGET_CIV, 11, 11, nil, 0);
-    check("T9.14 同回合重复提交被限流", tostring(reason2) == "one_per_turn",
+    check("T9.14 相邻地块提交由引擎规则拒绝", tostring(reason2) == "native_invalid_location",
           "reason=" .. tostring(reason2));
     check("T9.15 重复提交没有第二次 Create", #W.calls.create == 1,
           "create=" .. tostring(#W.calls.create));
@@ -1537,12 +1570,71 @@ local function T24_native_operation_and_validation()
     check_eq("T24.19 读档恢复待处理请求只执行一次",#W.calls.create,1);
     check_eq("T24.20 完成后清除待处理记录",W.props.CSF_SyncPending_0,nil);
     check_eq("T24.21 恢复不重复奖励",W.reward_calls,1);
+
+    E=load_scripts(fill);send(1);send(2);
+    check_eq("T24.22 同玩家第二个请求不能覆盖待处理请求",E.CSF.GetPendingRequest(0).RequestID,1);
+    dofile(F_GAMEPLAY);dofile(F_CREATE);HOOKS.lsc();HOOKS.gce();
+    _,ok,_,_,_,_,request=ExposedMembers.CSF.GetLastResult(0);
+    check("T24.23 恢复原请求而不是后来的请求",ok==true and request==1,"original accepted request finishes");
+    check_eq("T24.24 不重复建城或发奖",#W.calls.create+W.reward_calls,2);
+
+    E=load_scripts(fill);send(1);W.props.CSF_SyncPending_0.Phase="running";
+    dofile(F_GAMEPLAY);dofile(F_CREATE);HOOKS.lsc();HOOKS.gce();
+    _,bad,why=ExposedMembers.CSF.GetLastResult(0);
+    check("T24.25 中断且无建城记录时明确报告未确认",bad==false and why=="request_interrupted_unconfirmed",tostring(why));
+    check_eq("T24.26 中断请求不重放原生变更",W.calls.activate+#W.calls.create+W.calls.kill,0);
+
+    E=load_scripts(fill);send(1);
+    local savedPending=W.props.CSF_SyncPending_0;
+    HOOKS.gce();
+    savedPending.Phase="running";
+    W.props.CSF_SyncPending_0=savedPending;
+    W.props.CSF_LastResult_0=nil; -- world change committed, result lost
+    dofile(F_GAMEPLAY);dofile(F_CREATE);HOOKS.lsc();HOOKS.gce();
+    check_eq("T24.27 有实际建城记录时只补结果",#W.calls.create+W.reward_calls,2);
+    local _,reconciled=ExposedMembers.CSF.GetLastResult(0);
+    check("T24.28 已建成的中断请求恢复为成功",reconciled==true,"result rebuilt");
+
+    E=load_scripts(fill);send(1);
+    local setProperty=Game.SetProperty;
+    Game.SetProperty=function(self,key,value)
+        if key=="CSF_LastResult_0" then error("injected result write failure"); end
+        return setProperty(self,key,value);
+    end;
+    HOOKS.gce();
+    check_eq("T24.29 结果写失败后仍可读取本进程终态",E.CSF.GetPendingRequest(0),nil);
+    Game.SetProperty=setProperty;
+    HOOKS.lsc();
+    check("T24.30 恢复补写已完成结果",W.props.CSF_LastResult_0 and W.props.CSF_LastResult_0.Ok==true,"result persisted");
+    check_eq("T24.31 补写终态不重建或重发使者",#W.calls.create+W.reward_calls,2);
+
+    E=load_scripts(fill);W.contact_silent=true;send(1);HOOKS.gce();
+    check("T24.32 已建城但接触未确认保留收尾记录",
+        W.props.CSF_SyncPending_0 ~= nil and W.props.CSF_LastResult_0.CityCreated==true
+        and not W.props.CSF_LastResult_0.Ok,"recoverable finalization");
+    W.contact_silent=false;dofile(F_GAMEPLAY);dofile(F_CREATE);HOOKS.lsc();HOOKS.lsc();HOOKS.gce();
+    _,reconciled=ExposedMembers.CSF.GetLastResult(0);
+    check("T24.33 读档补齐已建城邦的接触和奖励",reconciled==true and W.props.CSF_SyncPending_0==nil,"finalization complete");
+    check_eq("T24.34 恢复后只存在一座城和一次奖励",#W.calls.create+W.reward_calls,2);
+
+    E=load_scripts(fill);
+    setProperty=Game.SetProperty;
+    Game.SetProperty=function(self,key,value)
+        if key=="CSF_SyncSequence_0" then error("injected sequence write failure"); end
+        return setProperty(self,key,value);
+    end;
+    local admission=pcall(send,1);
+    check("T24.35 已持久化原请求但序号写入中断",not admission and E.CSF.GetPendingRequest(0).RequestID==1,"admission interruption");
+    Game.SetProperty=setProperty;
+    send(1,{CSF_Civ="CIVILIZATION_ROME"});HOOKS.gce();
+    _,reconciled=E.CSF.GetLastResult(0);
+    check("T24.36 同号重试恢复已保存载荷",reconciled==true and #W.calls.create==1 and W.reward_calls==1,"original payload recovered");
 end
 
 local function T25_distance_and_isolated_identity()
     local E=load_scripts(function(Wx)base_fill(Wx);Wx.cities[1]=make_city(7,2,2);add_envoy(5,2);end);
     local valid,why=E.CSF.IsValidLocation(5,2,0);
-    check("T25.1 三格排除半径边界拒绝",valid==false and why=="too_close",tostring(why));
+    check("T25.1 三格排除半径边界拒绝",valid==false and why=="native_invalid_location",tostring(why));
     check("T25.2 四格合法陆地不被扩大拒绝",E.CSF.IsValidLocation(6,2,0)==true,"distance4");
     E.CSF.RequestFound(TARGET_CIV,5,2,1001,0);HOOKS.gce();
     check_eq("T25.3 距离前置失败不注册不消耗",W.calls.activate+W.calls.kill,0);
@@ -1590,7 +1682,7 @@ local function T27_special_player_occupancy()
     end
     local E=load_scripts(function(Wx)base_fill(Wx);Wx.players[63]=make_player(63,true);Wx.cities[1]=make_city(63,3,3);end);
     local ok,why=E.CSF.IsValidLocation(6,3,0);
-    check("T27.2 自由城市距离边界同样拒绝",ok==false and why=="too_close",tostring(why));
+    check("T27.2 自由城市距离边界同样拒绝",ok==false and why=="native_invalid_location",tostring(why));
     check("T27.3 自由城市四格外仍允许",E.CSF.IsValidLocation(7,3,0)==true,"distance4");
 end
 
@@ -1950,7 +2042,126 @@ local function T31_legacy_record_missing_stock_before()
     check_eq("T31.9 Done历史记录城市数量不变", #live_cities(TARGET_SLOT), 1);
 end
 
+local function T32_same_turn_multiple_founding()
+    local E=load_scripts(function(Wx)
+        base_fill(Wx); Wx.snapshot_mode="good"; Wx.closed_fixture=true; Wx.activate_publishes_alive=true;
+        Wx.cfgs[6]=make_cfg({status=2}); Wx.cfgs[6]._level=nil;
+        Wx.props.CSF_LastFoundTurn=10;
+        add_envoy(0,0); add_envoy(15,15);
+    end);
+    E.CSF.RequestFound(TARGET_CIV,0,0,1001,0);HOOKS.gce();
+    local _,ok,why,first=E.CSF.GetLastResult();
+    check("T32.1 旧回合记录不拦第一座边缘城市",ok==true,tostring(why));
+    check_eq("T32.2 零坐标城市没有被换格",W.cities[1] and W.cities[1]._x,0);
+    E.CSF.RequestFound(TARGET_CIV,15,15,1002,0);HOOKS.gce();
+    local _,ok2,why2,second=E.CSF.GetLastResult();
+    check("T32.3 同回合第二座同文明副本成功",ok2==true,tostring(why2));
+    check("T32.4 两座城邦属于独立槽",first~=nil and second~=nil and first~=second,tostring(first).."/"..tostring(second));
+    check_eq("T32.5 真实建城两次",#W.calls.create,2);
+    check_eq("T32.6 两个使节各消耗一次",W.calls.kill,2);
+    check_eq("T32.7 回合未推进",Game.GetCurrentGameTurn(),10);
+end
+
+local function T33_authoritative_settler_locations()
+    local E=load_scripts(function(Wx)base_fill(Wx);end);
+    W.location_override=true;
+    W.plot_water[key2(0,1)]=true;W.plot_water[key2(1,0)]=true;
+    check("T33.1 原生允许的边缘单格岛不加限制",E.CSF.IsValidLocation(0,0,0)==true,"native true");
+    W.plot_mountain[key2(4,4)]=true;
+    check("T33.2 MOD规则由原生判定而非手工地形表",E.CSF.IsValidLocation(4,4,0)==true,"engine override");
+    W.location_override=false;
+    check("T33.3 普通平地原生拒绝时不可建",E.CSF.IsValidLocation(10,10,0)==false,"native false");
+    W.location_override=nil;W.location_missing=true;
+    local ok,why=E.CSF.IsValidLocation(10,10,0);
+    check("T33.4 缺原生查询拒绝而非猜测",ok==false and why=="location_check_unavailable",tostring(why));
+    W.location_missing=false;W.location_throw=true;
+    ok,why=E.CSF.IsValidLocation(10,10,0);
+    check("T33.5 原生查询抛错不得当作允许",ok==false and why=="location_check_unavailable",tostring(why));
+    W.location_throw=false;W.location_nonboolean=true;
+    check("T33.6 非布尔原生结果拒绝",E.CSF.IsValidLocation(10,10,0)==false,"typed result");
+    W.location_nonboolean=false;W.location_override=false;add_envoy(10,10);
+    E.CSF.RequestFound(TARGET_CIV,10,10,1001,0);HOOKS.gce();
+    check_eq("T33.7 不合法地块不激活或消耗单位",W.calls.activate+W.calls.kill,0);
+    check_eq("T33.8 查询使用实际发起玩家",W.location_calls[#W.location_calls].owner,0);
+end
+
+local function T34_own_territory_transaction()
+    local function fill(Wx)
+        base_fill(Wx);Wx.plot_owner[key2(10,10)]=0;add_envoy(10,10);
+    end
+    local E=load_scripts(fill);
+    E.CSF.RequestFound(TARGET_CIV,10,10,1001,0);HOOKS.gce();
+    local _,ok,why=E.CSF.GetLastResult();
+    check("T34.1 原生允许的自家地块能建邦",ok==true,tostring(why));
+    check("T34.2 仍在选中的坐标建城",W.calls.create[1] and W.calls.create[1].x==10 and W.calls.create[1].y==10,"exact target");
+    check_eq("T34.3 给城邦建城前释放原地块归属",W.owner_calls and W.owner_calls[1].owner,-1);
+    E=load_scripts(function(Wx)fill(Wx);Wx.create_behavior="silent";end);
+    E.CSF.RequestFound(TARGET_CIV,10,10,1001,0);HOOKS.gce();
+    check_eq("T34.4 静默失败恢复原归属",W.plot_owner[key2(10,10)],0);
+    check_eq("T34.5 恢复时保留原城市归属ID",W.owner_calls[#W.owner_calls].city,65536);
+    E=load_scripts(function(Wx)fill(Wx);Wx.purchase_city_missing=true;end);
+    E.CSF.RequestFound(TARGET_CIV,10,10,1001,0);HOOKS.gce();
+    check_eq("T34.6 缺领土恢复依据时不激活不消耗",W.calls.activate+W.calls.kill,0);
+    check_eq("T34.7 缺依据时原归属不变",W.plot_owner[key2(10,10)],0);
+    E=load_scripts(function(Wx)fill(Wx);Wx.owner_clear_throw_after=true;end);
+    E.CSF.RequestFound(TARGET_CIV,10,10,1001,0);HOOKS.gce();
+    check_eq("T34.8 清归属后抛错仍恢复原领土",W.plot_owner[key2(10,10)],0);
+    check_eq("T34.9 清归属异常后不调用Create",#W.calls.create,0);
+    E=load_scripts(function(Wx)fill(Wx);Wx.create_behavior="throw";end);
+    E.CSF.RequestFound(TARGET_CIV,10,10,1001,0);HOOKS.gce();
+    check_eq("T34.10 Create抛错后恢复原领土",W.plot_owner[key2(10,10)],0);
+end
+
+local function T35_public_runtime_api()
+    load_scripts(function(world)
+        base_fill(world);
+        add_envoy(10, 10);
+    end);
+    local api = ExposedMembers.CityStateFounder;
+    check_eq("T35.1 API版本可探测", api.GetAPIVersion(), 1);
+    check("T35.2 原生桥就绪可探测", api.IsReady(), "native ready");
+    check_eq("T35.3 初始请求序号", api.GetRequestSequence(0), 0);
+    check("T35.4 原生地点查询可用", api.CheckLocation(0, 10, 10), "valid plot");
+    DB.ConfigurationQuery = function() return {{CivilizationType=TARGET_CIV, Name="Target"}} end;
+    local candidates = api.GetCandidates();
+    check("T35.5 候选可读", type(candidates) == "table" and #candidates > 0, tostring(#candidates));
+    check_eq("T35.6 构造前无结果", api.GetRequestStatus(0, 1).State, "unknown");
+    local payload, reason = api.BuildFoundRequest(0, 1001, TARGET_CIV, 1);
+    check("T35.7 使用实际使节坐标构造操作", payload and payload.OnStart == "CSF_FoundRequest"
+        and payload.CSF_X == 10 and payload.CSF_Y == 10 and payload.OwnerID == nil, tostring(reason));
+    check_eq("T35.8 构造请求只读", W.calls.activate + #W.calls.create + W.calls.kill, 0);
+    local _, wrongOwner = api.BuildFoundRequest(62, 1001, TARGET_CIV, 2);
+    check_eq("T35.9 特殊玩家槽拒绝", wrongOwner, "request_invalid");
+    W.operation(0, payload);
+    check_eq("T35.10 受理后读取等待状态", api.GetRequestStatus(0, 1).State, "queued");
+    local _, pending = api.BuildFoundRequest(0, 1001, TARGET_CIV, 2);
+    check_eq("T35.11 请求未处理时拒绝新提交", pending, "request_pending");
+    HOOKS.gce();
+    local result = api.GetRequestStatus(0, 1);
+    check("T35.12 返回实际建邦结果", result.State == "succeeded" and result.CityCreated
+        and result.CityStateID == TARGET_SLOT, result.State);
+    result.State = "changed";
+    check_eq("T35.13 查询返回独立结果快照", api.GetRequestStatus(0, 1).State, "succeeded");
+    check_eq("T35.14 可查到已建城邦", api.GetFoundedCityStates()[1].PlayerID, TARGET_SLOT);
+    W.operation(0, payload); HOOKS.gce();
+    check_eq("T35.15 同号重放只建一次", #W.calls.create, 1);
+    check_eq("T35.16 同号重放只给一次奖励", W.reward_calls, 1);
+    dofile(F_GAMEPLAY); dofile(F_CREATE);
+    api = ExposedMembers.CityStateFounder;
+    check_eq("T35.17 重载后可读到持久结果", api.GetRequestStatus(0, 1).State, "succeeded");
+    local _, stale = api.BuildFoundRequest(0, 1001, TARGET_CIV, 1);
+    check_eq("T35.18 已受理序号不可用来重新构造请求", stale, "request_stale");
+    C6FW.CreateCityNative = nil;
+    check_eq("T35.19 缺桥时不宣称就绪", api.IsReady(), false);
+    local _, missingBridge = api.BuildFoundRequest(0, 1001, TARGET_CIV, 2);
+    check_eq("T35.20 缺桥时拒绝构造请求", missingBridge, "no_c6fw");
+end
+
 local TESTS = {
+    {"T35_公共运行时API", T35_public_runtime_api},
+    { "T32_同回合多次建邦与边缘坐标", T32_same_turn_multiple_founding },
+    { "T33_原生开拓者地点判定", T33_authoritative_settler_locations },
+    { "T34_自家领土转换与失败恢复", T34_own_territory_transaction },
     { "T1_开局LoadScreenClose无操作", T1_startup_noop },
     { "T2_非法地块不激活不消耗", T2_invalid_plot },
     { "T3_原生激活失败如实报错", T3_activate_failure },

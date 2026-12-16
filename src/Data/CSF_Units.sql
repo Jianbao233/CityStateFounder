@@ -3,11 +3,11 @@
 -- 玩法库改动：新增「建邦使节」单位
 -- 区段：InGameActions > UpdateDatabase  → 写入【玩法库】
 --
--- 设计依据（D-03）：与普通开拓者并存、先无条件解锁（供测试）
+-- 设计依据（D-03）：与普通开拓者并存，政治哲学解锁
 -- 关键差异（相对 UNIT_SETTLER）：
 --   FoundCity = 0        → 没有原版的「建立城市」按钮（我们只给「建立城邦」）
 --   PopulationCost 不给  → 不消耗人口（建的是城邦不是自己的城）
---   PrereqTech/Civic 不给 → 无解锁条件
+--   PrereqCivic 政治哲学 → 解锁训练和购买
 --   【不注册 UNITAI_SETTLE】→ AI 不会生产它（T-140）
 --   【图标复用开拓者】    → 见 Data/CSF_Icons.xml（T-141）
 -- 列名与外键已逐项对照 01_GameplaySchema.sql:2833-2917 核实
@@ -17,16 +17,15 @@
 INSERT OR IGNORE INTO Types (Type, Kind) VALUES ('UNIT_CSF_ENVOY', 'KIND_UNIT');
 
 -- ② Units 本体
---    Cost = 150（按用户要求：标准生产力需求 150）
---    CostProgressionModel = NONE：不做"每造一个涨价"，数量上限改由 Lua 控制
---      （Units 表【没有】MaxPlayerInstances 列——已逐列核实 70 列里没有，
---        所以"数量上限"必须用 Lua 实现，见 Lua/CSF_Gameplay.lua 的 CSF_MAX_ENVOYS）
+--    首个 150。使用原版开拓者的 PREVIOUS_COPIES 模型，涨价参数 60 = 原版 30 × 2。
+--    生产和购买按引擎原生规则计价。单位不设数量上限。
 --
 --    ⭐ PseudoYieldType【不设】（T-140）：原来设成 PSEUDOYIELD_UNIT_SETTLER，
 --       等于告诉 AI「这个单位值一个开拓者」。去掉后 AI 不再按开拓者给它估值。
 INSERT OR IGNORE INTO Units (
   UnitType, Name, Description,
-  BaseSightRange, BaseMoves, Cost,
+  BaseSightRange, BaseMoves, Cost, PrereqCivic,
+  CostProgressionModel, CostProgressionParam1,
   Domain, FormationClass,
   FoundCity, CanCapture, ZoneOfControl,
   AdvisorType,
@@ -35,7 +34,8 @@ INSERT OR IGNORE INTO Units (
   'UNIT_CSF_ENVOY',
   'LOC_UNIT_CSF_ENVOY_NAME',
   'LOC_UNIT_CSF_ENVOY_DESCRIPTION',
-  3, 2, 150,
+  3, 3, 150, 'CIVIC_POLITICAL_PHILOSOPHY',
+  'COST_PROGRESSION_PREVIOUS_COPIES', 60,
   'DOMAIN_LAND', 'FORMATION_CLASS_CIVILIAN',
   0, 0, 0,
   'ADVISOR_GENERIC',

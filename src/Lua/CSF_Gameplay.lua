@@ -28,31 +28,8 @@ print("[CSF] CSF_Gameplay.lua loading (GameCore context)");
 -- ---------------------------------------------------------------------------
 -- 常量
 -- ---------------------------------------------------------------------------
--- 与其他城市/城邦的最小间距。
---   ⚠️ 取值必须贴近【引擎自己的规则】，否则会出现"合法地形也建不了"：
---      引擎的 `GlobalParameters.CITY_MIN_RANGE = 3`。
---      实测教训（T-122）：我曾把它设成 6，导致用户在任何地方都被拒（`too_close`）。
---      3 是排除半径，中心距离必须 >3；2026-10-23 同局3格失败/4格成功。
---      不改变全局规则，也不能在自动找地时把该半径降到1或2。
-local CSF_MIN_CITY_DISTANCE = 3;
-
--- ───────────────────────────────────────────────────────────────────────────
--- 【有主地块】开关 —— 决定"能不能在自己领土上建邦"
---   ⚠️ 必须定义在这里（在使用它的 CSF_IsValidFoundLocation 之前）！
---      否则 Lua 读到的是全局 nil，开关会失效（审计脚本抓到过这个 bug）。
---
---   false（**默认**，最安全）：只允许【无主地块】。
---        站在自家/他人领土上时明确报错，提示把「建邦使节」移到无主地。
---        **绝不会因地块归属问题崩游戏。**
---
---   true：允许在【自家领土】上建邦——建城前先 `pPlot:SetOwner(-1)` 解除归属，
---        再复查，仍归他人则中止。
---        ⚠️ 这条路径**尚未实机验证**：用户最新一次崩溃（T-97）正是发生在
---           "校验通过、Create 作用在有主地块上"的场景。官方 AustraliaScenario 用过
---           `SetOwner(-1)`，但本模组尚未在实机上确认它能否消除该崩溃。
---        想试就改成 true，并把 Lua.log 留好。
--- ───────────────────────────────────────────────────────────────────────────
-local CSF_ALLOW_OWN_TERRITORY = false;
+-- 建城地点由发起玩家的原生 PlayerCities:IsValidFoundLocation 判定。
+-- 不维护独立的地图边距、相邻陆地、地形或城市间距阈值。
 
 -- ───────────────────────────────────────────────────────────────────────────
 -- 【重定向】开关 —— 默认【关闭】（实测发现严重缺陷，T-109）
@@ -204,127 +181,20 @@ end
 --   仍然拒绝：水域、他人领土、离已有城市太近。
 local function CSF_IsValidFoundLocation(iX, iY, iFounderOwner)
     local pPlot = CSF_Safe(function() return Map.GetPlot(iX, iY) end);
-    if pPlot == nil then
-        return false, "no_plot";
+    if pPlot == nil then return false, "no_plot"; end
+    local owner = iFounderOwner;
+    if owner == nil then owner = CSF_Safe(function() return Game.GetLocalPlayer() end); end
+    local pCities = CSF_Safe(function() return Players[owner]:GetCities() end);
+    -- Gameplay uses PlayerCities, not Plot's UI/cached lens binding. The
+    -- engine checks the actual founder's rules, including map/mod changes.
+    if pCities == nil or pCities.IsValidFoundLocation == nil then
+        return false, "location_check_unavailable";
     end
-
-    -- 陆地
-    local bWater = CSF_Safe(function() return pPlot:IsWater() end);
-    if bWater == true then
-        return false, "water";
+    local ok, valid = pcall(pCities.IsValidFoundLocation, pCities, iX, iY);
+    if not ok or type(valid) ~= "boolean" then
+        return false, "location_check_unavailable";
     end
-
-    -- ⚠️ 地图边界（实测 T-116）：`Create` 在【地图边缘】的格子上会**静默失败**
-    --    （实测 (0,35)：`Create returned OK` 但 `cities 0 -> 0`）。
-    --    这里保守地留出边界余量，避免让玩家白跑一趟。
-    --    ⚠️ API 已核实：`Map.GetGridWidth/GetGridHeight` **不存在**（DLL 命中 0），
-    --       正确的是 **`Map.GetGridSize()`**（返回宽、高两个值）。
-    local iW, iH = CSF_Safe2(function() return Map.GetGridSize() end);  -- ★ 必须用 Safe2，Safe 只返回一个值
-    if iW ~= nil and iH ~= nil then
-        if iX < 2 or iY < 2 or iX > (iW - 3) or iY > (iH - 3) then
-            return false, "map_edge";
-        end
-    end
-
-    -- 至少要有相邻陆地（城邦城市需要落脚点）
-    --   ⚠️ 原来要求 3 格，实测太严（用户日志 `too_little_land at 17,34`）。
-    --      引擎对 1 格小岛也能建城，这里只要求【至少 1 格相邻陆地】。
-    local iLand = 0;
-    for _, kOff in ipairs({{-1,0},{1,0},{0,-1},{0,1}}) do
-        local pN = CSF_Safe(function() return Map.GetPlot(iX + kOff[1], iY + kOff[2]) end);
-        if pN ~= nil then
-            local bN = CSF_Safe(function() return pN:IsWater() end);
-            if bN == false then iLand = iLand + 1 end
-        end
-    end
-    if iLand < 1 then
-        return false, "too_little_land";
-    end
-
-    -- ⭐ 2026-10-06 用户要求：**加"山脉/冰盖"检查**
-    local bMtn = false;
-    pcall(function() bMtn = pPlot:IsMountain() end);
-    if bMtn == true then
-        return false, "mountain";
-    end
-    local iFeat = CSF_Safe(function() return pPlot:GetFeatureType() end);
-    if iFeat ~= nil and iFeat >= 0 then
-        -- FEATURE_ICE 的哈希：查 GameInfo
-        local sFeat = CSF_Safe(function() return GameInfo.Features[iFeat].FeatureType end);
-        if sFeat == "FEATURE_ICE" then
-            return false, "ice";
-        end
-    end
-
-    -- 领土：无主地永远允许；有主地取决于 CSF_ALLOW_OWN_TERRITORY
-    --   ⚠️ 实测（T-97）：`Create` 作用在【有主地块】上会导致游戏崩溃。
-    --      所以默认【拒绝一切有主地块】，这是唯一"保证不崩"的策略。
-    local iOwner = CSF_Safe(function() return pPlot:GetOwner() end);
-    if iOwner ~= nil and iOwner ~= -1 then
-        if not CSF_ALLOW_OWN_TERRITORY then
-            -- 默认安全模式：区分"自家"和"他人"，给出更准确的提示
-            if iFounderOwner ~= nil and iOwner == iFounderOwner then
-                return false, "owned_own";
-            end
-            return false, "owned_by_other";
-        end
-        -- 开关打开时：只允许【自家】领土（他人领土仍然拒绝）
-        if iFounderOwner == nil or iOwner ~= iFounderOwner then
-            return false, "owned_by_other";
-        end
-    end
-
-    -- 与其他城市的最小间距
-    -- ⚠️ 原实现是 `0..100 × 0..100` 逐格 pcall 调 GetCityAt = 10201 次，又慢又危险；
-    --    改成遍历在场玩家的城市列表（Members() 迭代）。
-    local bTooClose = false;
-    local tPlayers = {};
-    CSF_Safe(function()
-        for _, iPlayer in ipairs(PlayerManager.GetAliveMajorIDs()) do tPlayers[#tPlayers + 1] = iPlayer end
-    end);
-    CSF_Safe(function()
-        for _, iPlayer in ipairs(PlayerManager.GetAliveMinorIDs()) do tPlayers[#tPlayers + 1] = iPlayer end
-    end);
-    for _,iPlayer in ipairs({62,63}) do
-        if Players[iPlayer] ~= nil then tPlayers[#tPlayers+1]=iPlayer; end
-    end
-
-    for _, iPlayer in ipairs(tPlayers) do
-        local pP = Players[iPlayer];
-        if pP ~= nil then
-            local pCities = CSF_Safe(function() return pP:GetCities() end);
-            if pCities ~= nil then
-                -- ⚠️ 用 Members() 遍历。
-                --    实测教训：`GetCityByIndex(i)` **在 DLL 里根本不存在**（命中 0），
-                --    原来那样写等于距离检查是死代码（每次都被 pcall 吞成 nil）。
-                --    Civ6 的集合对象统一用 Members() 迭代（同 pUnits:Members()）。
-                --    再套一层 pcall：遍历中若集合变动，迭代器会失效。
-                pcall(function()
-                    for _, pCity in pCities:Members() do
-                        local iCX = CSF_Safe(function() return pCity:GetX() end);
-                        local iCY = CSF_Safe(function() return pCity:GetY() end);
-                        if iCX ~= nil and iCY ~= nil then
-                            local iDist = CSF_Safe(function()
-                                return Map.GetPlotDistance(iX, iY, iCX, iCY);
-                            end);
-                            local range = CSF_MIN_CITY_DISTANCE;
-                            if GameInfo.GlobalParameters and GameInfo.GlobalParameters.CITY_MIN_RANGE then
-                                range = tonumber(GameInfo.GlobalParameters.CITY_MIN_RANGE.Value) or range;
-                            end
-                            if iDist ~= nil and iDist <= range then
-                                bTooClose = true;
-                            end
-                        end
-                    end
-                end);
-            end
-        end
-    end
-
-    if bTooClose then
-        return false, "too_close";
-    end
-
+    if not valid then return false, "native_invalid_location"; end
     return true, "ok";
 end
 
@@ -415,12 +285,12 @@ local function CSF_EnsureUnitFreeTarget(iX, iY, iFounderOwner, iTag)
     print("[CSF] " .. sTag .. ": ⚠️ 目标格 (" .. tostring(iX) .. "," .. tostring(iY) ..
           ") 上有单位（通常是建邦使节自己）→ 就近换格");
     local nx, ny = CSF_FindNearbyFreePlot(iX, iY, iFounderOwner, 3);
-    if nx > 0 then
+    if nx >= 0 then
         print("[CSF] " .. sTag .. ": 就近改用 (" .. tostring(nx) .. "," .. tostring(ny) .. ")");
         return nx, ny, "ok";
     end
     local okG, gx, gy = pcall(CSF_FindFoundLocation, iFounderOwner);
-    if okG and gx ~= nil and gx > 0 then
+    if okG and gx ~= nil and gx >= 0 then
         print("[CSF] " .. sTag .. ": 就近找不到 → 改用合格格 (" ..
               tostring(gx) .. "," .. tostring(gy) .. ")");
         return gx, gy, "ok";
@@ -447,163 +317,17 @@ end
 -- @return iX, iY, sWhy  —— 失败时返回 -1, -1, 最后一次的拒绝原因
 -- ---------------------------------------------------------------------------
 CSF_FindFoundLocation = function(iFounderOwner)
-    local iW, iH = CSF_Safe2(function() return Map.GetGridSize() end);  -- ★ 必须用 Safe2，Safe 只返回一个值
-    if iW == nil or iH == nil then return -1, -1, "no_map" end;
-
-    -- ★★★ 2026-10-05 关键修复：**收集所有存活玩家的单位所在格**
-    --
-    --   实测崩溃（用户复现）：连续两次调用本函数都返回 (43,2)，
-    --   于是【两个移民叠在同一格】→ 引擎崩溃（无转储、无 WER 事件）。
-    --
-    --   根因：`CSF_IsValidFoundLocation` 的距离检查只统计**城市**
-    --   （`GetCities():Members()`）—— 而刚放下的移民**还不是城市**，
-    --   所以第二次查找完全看不到它，当然又选中同一格。
-    --
-    --   修法：把【所有存活玩家（含城邦）的每个单位所在格】记进一张表，
-    --   查找时直接跳过。用 "x*1000+y" 做键（地图宽 < 1000 足够）。
-    --
-    --   ⚠️⚠️ 2026-10-06 追加：**不只是跳过单位所在格，还要避开它周围一圈**。
-    --   实测（用户/模拟点击）：
-    --     · 移民放在**贴地图边缘**（(5,3)、(27,2)、(34,4)）→ InitUnit 成功，但**建不了城**
-    --     · 移民放在**地图正中心 (36,26)**（人类玩家所在地）→ **InitUnit 直接挂起游戏**
-    --   所以：既要离边缘够远（能建城），又要离所有单位够远（不挂起）。
-    --   这里把"单位所在格及其 8 邻格"都标为禁区（半径 1），再叠加上面的边缘留白。
-    local tUnitPlots = {};
-    local function collectUnits(tIDs)
-        CSF_Safe(function()
-            for _, iPlayer in ipairs(tIDs) do
-                local pP = Players[iPlayer];
-                if pP ~= nil then
-                    local pUnits = CSF_Safe(function() return pP:GetUnits() end);
-                    if pUnits ~= nil then
-                        pcall(function()
-                            for _, pUnit in pUnits:Members() do
-                                local ux = CSF_Safe(function() return pUnit:GetX() end);
-                                local uy = CSF_Safe(function() return pUnit:GetY() end);
-                                if ux ~= nil and uy ~= nil and ux >= 0 and uy >= 0 then
-                                    -- ★ 单位所在格 + 周围两圈（切比雪夫半径 2）
-                                    --   半径 1 实测不够：人类玩家开局有多个单位 + 城市，
-                                    --   移民落在它们中间仍会让 InitUnit 挂起。
-                                    for ddy = -2, 2 do
-                                        for ddx = -2, 2 do
-                                            tUnitPlots[(ux + ddx) * 1000 + (uy + ddy)] = true;
-                                        end
-                                    end
-                                end
-                            end
-                        end);
-                    end
-                end
-            end
-        end);
-    end
-    collectUnits(PlayerManager.GetAliveMajorIDs());
-    collectUnits(PlayerManager.GetAliveMinorIDs());
-    collectUnits({62,63});
-    local nUnitPlots = 0;
-    for _ in pairs(tUnitPlots) do nUnitPlots = nUnitPlots + 1 end;
-    print("[CSF] 找地：已避开 " .. nUnitPlots .. " 个【有单位的】格子");
-
-    -- 记住原值，搜完恢复（这两个是 local 常量表外的可变开关）
-    local iOldDist  = CSF_MIN_CITY_DISTANCE;
-    local bOldOwned = CSF_ALLOW_OWN_TERRITORY;
-
-    local sLastWhy = "none";
-    local tRounds = {
-        { dist = iOldDist, owned = bOldOwned, strict = true  },   -- 第 1 轮：完整校验
-    };
-
-    for iRound, kR in ipairs(tRounds) do
-        CSF_MIN_CITY_DISTANCE   = kR.dist;
-        CSF_ALLOW_OWN_TERRITORY = kR.owned;
-        local iFoundX, iFoundY = -1, -1;
-        pcall(function()
-            -- ★ 遍历整张地图，但**从地图中心向外**扫，并要求**离边缘至少 4 格**。
-            --
-            --   ⚠️⚠️ 2026-10-06 关键修正（用户实测：激活的城邦 19 回合不建城）：
-            --   原来从 (2,2) 开始扫 → 第一个合法格永远是**贴地图边缘**的（实测拿到
-            --   (2,2)、(5,3)、(8,2)、(27,2)）→ 移民站在那里**建不了城**：
-            --   引擎建城需要周围有足够空间，贴边格不行。
-            --   实测对照：引擎自己激活的槽 6/7/8 也卡在边缘、也不建城；而槽 9~14
-            --   位置在内部、全部建城成功 → 说明**位置是决定因素**。
-            --
-            --   修法：① 边缘留 4 格；② 从中心向外螺旋，优先选内部格。
-            local iCx = math.floor(iW / 2);
-            local iCy = math.floor(iH / 2);
-            local iMargin = 4;
-            local iMaxR = math.max(iCx, iCy) + 2;
-            local bDone = false;
-            for iR = 0, iMaxR do
-                if bDone then break end
-                for dy = -iR, iR do
-                    if bDone then break end
-                    for dx = -iR, iR do
-                        -- 只扫这一圈的边界（切比雪夫环）
-                        if iR == 0 or math.abs(dx) == iR or math.abs(dy) == iR then
-                            local x = iCx + dx;
-                            local y = iCy + dy;
-                            if x >= iMargin and x <= iW - 1 - iMargin
-                               and y >= iMargin and y <= iH - 1 - iMargin then
-                                local pPlot = Map.GetPlot(x, y);
-                                if pPlot ~= nil and tUnitPlots[x * 1000 + y] ~= true then
-                                    local bWater = false;
-                                    local bMtn   = false;
-                                    pcall(function() bWater = pPlot:IsWater() end);
-                                    pcall(function() bMtn   = pPlot:IsMountain() end);
-                                    if bWater == false and bMtn == false then
-                                        if kR.strict then
-                                            local bOk, sWhy = CSF_IsValidFoundLocation(x, y, iFounderOwner);
-                                            if bOk == true then iFoundX, iFoundY = x, y; bDone = true; break end;
-                                            sLastWhy = tostring(sWhy);
-                                        else
-                                            local iLand = 0;
-                                            for _, kOff in ipairs({{-1,0},{1,0},{0,-1},{0,1}}) do
-                                                local pN = Map.GetPlot(x + kOff[1], y + kOff[2]);
-                                                if pN ~= nil then
-                                                    local bN = true;
-                                                    pcall(function() bN = pN:IsWater() end);
-                                                    if bN == false then iLand = iLand + 1 end;
-                                                end
-                                            end
-                                            if iLand >= 1 then iFoundX, iFoundY = x, y; bDone = true; break end;
-                                        end
-                                    end
-                                end
-                            end
-                        end
-                    end
-                end
-            end
-        end);
-        if iFoundX > 0 then
-            -- 恢复开关
-            CSF_MIN_CITY_DISTANCE   = iOldDist;
-            CSF_ALLOW_OWN_TERRITORY = bOldOwned;
-            print("[CSF] 找地成功：(" .. iFoundX .. "," .. iFoundY .. ") 第 "
-                  .. iRound .. " 轮（间距=" .. kR.dist
-                  .. " 允许有主=" .. tostring(kR.owned)
-                  .. " 严格校验=" .. tostring(kR.strict) .. "）");
-            return iFoundX, iFoundY, "ok";
+    local w, h = CSF_Safe2(function() return Map.GetGridSize() end);
+    if not w or not h then return -1, -1; end
+    for y = 0, h - 1 do
+        for x = 0, w - 1 do
+            if CSF_IsValidFoundLocation(x, y, iFounderOwner) and
+               not CSF_TargetPlotHasUnit(x, y) then return x, y; end
         end
     end
-
-    -- 恢复开关
-    CSF_MIN_CITY_DISTANCE   = iOldDist;
-    CSF_ALLOW_OWN_TERRITORY = bOldOwned;
-    print("[CSF] ❌ 全地图四轮搜索都没找到可建邦的地（最后原因：" .. sLastWhy .. "）");
-    return -1, -1, sLastWhy;
+    return -1, -1;
 end
 
--- ---------------------------------------------------------------------------
--- ④ 删掉某玩家的【地图外】单位
---    地图外单位的坐标是 (-9999,-9999)（引擎哨兵值，实测确认）
---
---    ⚠️⚠️ 必须【先收集、后删除】！
---        原实现直接在 `for _, pUnit in pUnits:Members() do ... UnitManager.Kill(pUnit) end`
---        的循环体里杀单位 —— **边遍历边改集合会让迭代器失效**，行为未定义，
---        是潜在的引擎崩溃点（本文件别处早已写明这条规则，这里却违反了）。
---        改为：第一遍只收集候选，第二遍统一 kill。
--- ---------------------------------------------------------------------------
 local function CSF_DeleteOffmapUnits(iPlayerID)
     local pPlayer = Players[iPlayerID];
     if pPlayer == nil then return 0 end
@@ -759,6 +483,53 @@ end
 -- ② + ③ 建城邦主流程
 --    返回 (ok, reason)
 -- ---------------------------------------------------------------------------
+local function CSF_CheckFoundingOwnership(iX, iY, iFounderOwner)
+    local plot = CSF_Safe(function() return Map.GetPlot(iX, iY) end);
+    if not plot then return false, "no_plot"; end
+    local owner = CSF_Safe(function() return plot:GetOwner() end);
+    if owner == -1 then return true, "ok"; end
+    if owner ~= iFounderOwner then return false, "owned_by_other"; end
+    local cityID = CSF_Safe(function() return Cities.GetPlotPurchaseCity(plot):GetID() end);
+    if cityID == nil then return false, "owned_not_cleared"; end
+    return true, "ok";
+end
+
+local function CSF_RunCityCreation(iSlot, iX, iY, iFounderOwner, create)
+    local valid, reason = CSF_IsValidFoundLocation(iX, iY, iFounderOwner);
+    if not valid then return false, reason; end
+    local plot = Map.GetPlot(iX, iY);
+    local beforeOwner = CSF_Safe(function() return plot:GetOwner() end);
+    if beforeOwner == nil then return false, "owned_not_cleared"; end
+    local beforeCity = nil;
+    if beforeOwner ~= -1 then
+        if beforeOwner ~= iFounderOwner then return false, "owned_by_other"; end
+        beforeCity = CSF_Safe(function() return Cities.GetPlotPurchaseCity(plot):GetID() end);
+        if beforeCity == nil then return false, "owned_not_cleared"; end
+        local cleared = pcall(function() plot:SetOwner(-1); end);
+        if not cleared or CSF_Safe(function() return plot:GetOwner() end) ~= -1 then
+            -- SetOwner may throw after changing the plot. Restore only when
+            -- no city appeared; never overwrite an independently created city.
+            if CSF_Safe(function() return Cities.GetCityInPlot(iX, iY) end) == nil and
+               CSF_Safe(function() return plot:GetOwner() end) ~= beforeOwner then
+                pcall(function() plot:SetOwner(beforeOwner, beforeCity); end);
+                if CSF_Safe(function() return plot:GetOwner() end) ~= beforeOwner then
+                    return false, "owned_restore_failed";
+                end
+            end
+            return false, "owned_not_cleared";
+        end
+    end
+    local ok, result = pcall(create);
+    local city = CSF_Safe(function() return Cities.GetCityInPlot(iX, iY) end);
+    if beforeOwner ~= -1 and city == nil then
+        local restored = pcall(function() plot:SetOwner(beforeOwner, beforeCity); end);
+        local ownerAfter = CSF_Safe(function() return plot:GetOwner() end);
+        print("[CSF] failed founding: restored plot owner=" .. tostring(ownerAfter) .. " ok=" .. tostring(restored));
+        if not restored or ownerAfter ~= beforeOwner then return false, "owned_restore_failed"; end
+    end
+    return ok, result;
+end
+
 local function CSF_FoundCityState(iCityStateID, iX, iY, iUnitID, iOwnerID)
     if iCityStateID == nil or iX == nil or iY == nil then
         return false, "bad_args";
@@ -794,23 +565,6 @@ local function CSF_FoundCityState(iCityStateID, iX, iY, iUnitID, iOwnerID)
     --     机理推测：在属于 A 的地块上给 B 建城，会造成领土归属冲突 → 引擎数据不一致。
     --     做法：先 SetOwner(-1) 解除归属；**再复查**，若仍归属他人则【中止】，
     --           绝不冒险调用 Create（宁可报错也不能崩游戏）。
-    local pPlot = CSF_Safe(function() return Map.GetPlot(iX, iY) end);
-    if pPlot ~= nil then
-        local iPlotOwner = CSF_Safe(function() return pPlot:GetOwner() end);
-        if iPlotOwner ~= nil and iPlotOwner ~= -1 then
-            print("[CSF] [step] plot (" .. tostring(iX) .. "," .. tostring(iY) ..
-                  ") owned by " .. tostring(iPlotOwner) .. " -> clearing owner before Create");
-            pcall(function() pPlot:SetOwner(-1) end);
-            local iAfterClear = CSF_Safe(function() return pPlot:GetOwner() end);
-            if iAfterClear ~= nil and iAfterClear ~= -1 then
-                print("[CSF] [step] ABORT: 地块归属未能清空（仍属 " ..
-                      tostring(iAfterClear) .. "），不调用 Create");
-                return false, "owned_not_cleared";
-            end
-            print("[CSF] [step] plot owner cleared -> now unowned");
-        end
-    end
-
     -- ①c ⚠️⚠️ 关键顺序：**先把建邦使节消耗掉，腾空这一格，再建城**（T-112）
     --     实测崩溃日志精确停在这里：`[step] cities:Create(48,13) ...`（无 returned OK）。
     --     原因：使节（玩家 0 的单位）还站在那一格上，而我们要给玩家 54 在同一格建城
@@ -824,7 +578,7 @@ local function CSF_FoundCityState(iCityStateID, iX, iY, iUnitID, iOwnerID)
     --   有残留就就近换格 —— 一格两个玩家的对象是引擎崩溃的直接原因。
     do
         local ux3, uy3, sWhy3 = CSF_EnsureUnitFreeTarget(iX, iY, iOwnerID, "found");
-        if ux3 > 0 then
+        if ux3 >= 0 then
             iX, iY = ux3, uy3;
         else
             print("[CSF] [step] ⛔ " .. tostring(sWhy3));
@@ -836,8 +590,8 @@ local function CSF_FoundCityState(iCityStateID, iX, iY, iUnitID, iOwnerID)
     --    细粒度日志：万一崩在这儿，日志能精确到这一步（T-94 排查手段）
     print("[CSF] [step] cities:Create(" .. tostring(iX) .. "," .. tostring(iY) ..
           ") player=" .. tostring(iCityStateID) .. " before=" .. tostring(iBefore));
-    local bCalled = pcall(function()
-        pPlayer:GetCities():Create(iX, iY);
+    local bCalled = CSF_RunCityCreation(iCityStateID, iX, iY, iOwnerID, function()
+        return pPlayer:GetCities():Create(iX, iY);
     end);
     if not bCalled then
         return false, "create_threw";
@@ -1109,26 +863,9 @@ local CSF_EXTRA_DORMANT_COUNT = 0;
 local CSF_EXTRA_SET_START_POS = false;
 
 -- ---------------------------------------------------------------------------
--- ★ 存档属性（Game:GetProperty / Game:SetProperty）
---   为什么这两件事不能用 local：
---     ① 每回合建邦限流 —— local 只活在本次 Lua 会话里，存盘/读档后被重置，
---        于是"读档 → 同一回合又能再建一个"，与"一回合只允许建一个"的语义不符；
---     ② 失败隔离 —— "这个槽已经失败过、不能再当正常 reuse 提交"必须跟着存档走，
---        否则读档后又会把它当正常目标捡起来再试一次。
---   所以两者都改成存档属性，读档语义一致（不再只靠 local）。
--- ---------------------------------------------------------------------------
-
--- 上一次【成功】建邦的回合号；从没成功过 → nil
-local function CSF_GetLastFoundTurn()
-    local v = CSF_Safe(function() return Game:GetProperty("CSF_LastFoundTurn") end);
-    if type(v) == "number" then return v end
-    return nil;
-end
-
--- 【只在成功之后调用】记下"本回合已经成功建过一个城邦"
+-- 存档中的成功回合仅用于历史诊断，不再限制同回合新请求。
 local function CSF_MarkFoundSuccess(iTurn)
-    if iTurn == nil then return end
-    pcall(function() Game:SetProperty("CSF_LastFoundTurn", iTurn) end);
+    if iTurn ~= nil then pcall(function() Game:SetProperty("CSF_LastFoundTurn", iTurn) end); end
 end
 
 -- 失败隔离：某个玩家槽在"已经动过手之后才失败"（槽已激活却没建出城、
@@ -1512,7 +1249,10 @@ Events.LoadScreenClose.Add(function()
     -- Never create/reserve players here. Repair only MOD-founded cities
     -- whose persisted founding record still identifies their actual owner.
     local api = ExposedMembers and ExposedMembers.CSF;
-    if api and api.RestoreCityStateDefense then api.RestoreCityStateDefense(); end
+    if api and api.RestoreCityStateDefense then
+        local ok, err = pcall(api.RestoreCityStateDefense);
+        if not ok then print("[CSF] city-state restoration failed: " .. tostring(err)); end
+    end
     if api and api.RestorePendingRequests then api.RestorePendingRequests(); end
 end);
 
@@ -1826,8 +1566,7 @@ local function CSF_SlotStatus(iSlot)
 end
 
 -- 【动态创建（AddPlayer）】开关见文件顶部配置区（必须在所有使用点之前定义）。
--- ⚠️ 注意：`CSF_ALLOW_OWN_TERRITORY` 必须在使用它的函数【之前】定义，
---    否则 Lua 读到的是全局 nil（开关会失效）。定义见文件上方配置区。
+-- 自家领土由原生地点规则判定；所有权过渡与失败恢复在实际建城事务中执行。
 
 -- ---------------------------------------------------------------------------
 -- 【本局城邦统计】—— 给面板用，避免把"池子大小"当成"本局城邦数"（T-145）
@@ -1991,6 +1730,9 @@ local function CSF_FoundCityStateCopy(sCiv, iX, iY, iUnitID, iOwnerID)
         print("[CSF] copy: 地点不合法（" .. tostring(sPre) .. "）");
         return false, sPre;
     end
+
+    local ownOk, ownReason = CSF_CheckFoundingOwnership(iX, iY, iOwnerID);
+    if not ownOk then return false, ownReason; end
 
     local sCopyCityNameKey = CSF_CopyCityNameKey(sCiv);
     if sCopyCityNameKey == nil then return false, "copy_city_name_unavailable"; end
@@ -2180,8 +1922,9 @@ local function CSF_FoundCityStateCopy(sCiv, iX, iY, iUnitID, iOwnerID)
     -- args+0x10; never pass a Lua string pointer.  Empty means the engine
     -- selects an initial name. The fresh copy is renamed through the ordinary
     -- city API after ownership readback; never pass Lua memory to the worker.
-    local okNative, nativeResult = pcall(
-        C6FW.CreateCityNative, iVictim, iX, iY, "");
+    local okNative, nativeResult = CSF_RunCityCreation(iVictim, iX, iY, iOwnerID, function()
+            return C6FW.CreateCityNative(iVictim, iX, iY, "");
+        end);
     local bCreate = okNative and nativeResult == 1;
     local sCreateErr = okNative and (bCreate and "ok" or "native_return_nil") or nativeResult;
     local iAfter = 0;
@@ -2230,42 +1973,16 @@ local function CSF_FoundCityStateByCiv(sCiv, iX, iY, iUnitID, iOwnerID)
         return false, "bad_args";
     end
 
-    -- ★★★★★ 2026-10-06【关键限制】同一回合【只能建 1 个城邦】
-    --
-    --   实测（连续建 3 个）：
-    --     第 1 个 → Cities:Create ok → 城市数 = 1   ✅
-    --     第 2 个 → Cities:Create ok → 城市数 = 0   ← 静默失败
-    --     第 3 个 → 同上 → 之后游戏【挂起/崩溃】
-    --   三次的格子都通过了完整校验（IsValidFoundLocation -> true/ok）。
-    --
-    --   根因推断：`Create` 建出的城市【不在引擎的城市列表里立即可见】，
-    --   同一回合再建时引擎内部状态不一致 → 失败/崩。
-    --   用户那次崩溃正是连续建第 3 个时发生的。
-    --
-    --   ⇒ 每回合只允许建 1 个；同回合再点则明确告知"请下一回合再建"。
-    --
-    -- ★★★★★ 2026-10-15【修正：只有成功才记账】
-    --   原实现在函数一进来就写 `m_iLastFoundTurn = iTurnNow` —— 于是【任何一次失败】
-    --   （地块不合法、原生激活失败、Create 抛错、静默 0 城…）都会把这一回合的额度
-    --   用掉：玩家重试第二次直接拿到 "one_per_turn"，看起来像"mod 坏了"，
-    --   其实是限流器在失败上也记账。⇒ 现在只在【真正建出城】的成功返回点
-    --   调 CSF_MarkFoundSuccess()；本函数开头的只是【只读检查】。
-    --
-    --   读档语义：额度记在【存档属性】Game:SetProperty("CSF_LastFoundTurn") 上
-    --   （见 CSF_GetLastFoundTurn / CSF_MarkFoundSuccess），不是 local ——
-    --   local 会被读档重置，"读档后同回合再建一个"就漏过去了。
+    -- Requests are serialized and deduplicated, not limited by turn.
+    -- Old CSF_LastFoundTurn save data remains diagnostic history only.
     local iTurnNow = CSF_Safe(function() return Game.GetCurrentGameTurn() end);
-    local iLastTurn = CSF_GetLastFoundTurn();
-    if iTurnNow ~= nil and iLastTurn ~= nil and iLastTurn == iTurnNow then
-        print("[CSF] ⛔ 本回合已经建过一个城邦（回合 " .. tostring(iTurnNow) ..
-              "）—— 引擎一回合只允许建一个，请下一回合再建");
-        return false, "one_per_turn";
-    end
 
     -- Every route must reject illegal locations before preparing/registering
     -- any player; dormant-slot activation must obey the same precondition.
     local locationOk,locationReason=CSF_IsValidFoundLocation(iX,iY,iOwnerID);
     if not locationOk then return false,locationReason; end
+    local ownershipOk, ownershipReason = CSF_CheckFoundingOwnership(iX, iY, iOwnerID);
+    if not ownershipOk then return false, ownershipReason; end
     if C6FW == nil or C6FW.SetCityStateIdentityText == nil or C6FW.PublishCityStateReady == nil or
        C6FW.InitializeCityStateTurnTasks == nil or C6FW.GetPlayerSnapshot == nil then
         return false,"no_c6fw";
@@ -2483,7 +2200,7 @@ local function CSF_FoundCityStateByCiv(sCiv, iX, iY, iUnitID, iOwnerID)
                     print("[CSF] slot-activate: 目标格不合格（" .. tostring(sWhyPre) ..
                           "）→ 先找合格格，再决定要不要激活");
                     local okPre, px, py = pcall(CSF_FindFoundLocation, iOwnerID);
-                    if okPre and px ~= nil and px > 0 then
+                    if okPre and px ~= nil and px >= 0 then
                         print("[CSF] slot-activate: 改用合格格 (" .. tostring(px) ..
                               "," .. tostring(py) .. ")");
                         iX, iY = px, py;
@@ -2586,7 +2303,7 @@ local function CSF_FoundCityStateByCiv(sCiv, iX, iY, iUnitID, iOwnerID)
                     local p0 = CSF_Safe(function() return Map.GetPlot(iX, iY) end);
                     local iOwn0 = nil;
                     if p0 ~= nil then iOwn0 = CSF_Safe(function() return p0:GetOwner() end) end;
-                    if iOwn0 ~= nil and iOwn0 ~= -1 then
+                    if iOwn0 ~= nil and iOwn0 ~= -1 and iOwn0 ~= iOwnerID then
                         -- ⛔⛔⛔ 2026-10-06【安全第一】不再"从原格向外找" —— 那会找到
                         --   贴边格（实测 (4,4)）→ `Cities:Create` 直接**崩**（读 0xc）。
                         --   改用 `CSF_FindFoundLocation`：它**从地图中心向外**走切比雪夫环，
@@ -2596,9 +2313,9 @@ local function CSF_FoundCityStateByCiv(sCiv, iX, iY, iUnitID, iOwnerID)
                         local bx, byY = -1, -1;
                         if fFind ~= nil then
                             local okF, rx, ry = pcall(fFind, iOwnerID);
-                            if okF and rx ~= nil and rx > 0 then bx, byY = rx, ry end
+                            if okF and rx ~= nil and rx >= 0 then bx, byY = rx, ry end
                         end
-                        if bx > 0 then
+                        if bx >= 0 then
                             print("[CSF] slot-activate: 原格有主 → 改用合格格 (" ..
                                   tostring(bx) .. "," .. tostring(byY) .. ")");
                             iX, iY = bx, byY;
@@ -2719,7 +2436,7 @@ local function CSF_FoundCityStateByCiv(sCiv, iX, iY, iUnitID, iOwnerID)
                         print("[CSF] slot-activate: 目标格不合格（" .. tostring(sWhyFinal) ..
                               "）→ 找合格格");
                         local okG, gx, gy = pcall(CSF_FindFoundLocation, iOwnerID);
-                        if okG and gx ~= nil and gx > 0 then
+                        if okG and gx ~= nil and gx >= 0 then
                             print("[CSF] slot-activate: 改用合格格 (" .. tostring(gx) .. "," ..
                                   tostring(gy) .. ")");
                             iX, iY = gx, gy;
@@ -2746,7 +2463,7 @@ local function CSF_FoundCityStateByCiv(sCiv, iX, iY, iUnitID, iOwnerID)
                           tostring(iUnitID) .. " owner=" .. tostring(iOwnerID) .. ")");
                     CSF_ConsumeEnvoy(iX, iY, iUnitID, iOwnerID);
                     local ux2, uy2, sWhyU = CSF_EnsureUnitFreeTarget(iX, iY, iOwnerID, "slot-activate");
-                    if ux2 > 0 then
+                    if ux2 >= 0 then
                         iX, iY = ux2, uy2;
                     else
                         bSafe = false;
@@ -2779,8 +2496,9 @@ local function CSF_FoundCityStateByCiv(sCiv, iX, iY, iUnitID, iOwnerID)
                     CSF_MarkIsolated(iSlot, "no_native_create");
                     return false, "no_native_create", iSlot, true;
                 end
-                local bCreate, iCreateResult = pcall(
-                    C6FW.CreateCityNative, iSlot, iX, iY, "");
+                local bCreate, iCreateResult = CSF_RunCityCreation(iSlot, iX, iY, iOwnerID, function()
+            return C6FW.CreateCityNative(iSlot, iX, iY, "");
+        end);
                 print("[CSF] slot-activate: C6FW.CreateCityNative(" ..
                       tostring(iSlot) .. "," .. tostring(iX) .. "," .. tostring(iY) ..
                       ") pcall=" .. tostring(bCreate) ..
@@ -2884,11 +2602,11 @@ local function CSF_FoundCityStateByCiv(sCiv, iX, iY, iUnitID, iOwnerID)
             local p0 = CSF_Safe(function() return Map.GetPlot(iX, iY) end);
             local iOwn0 = nil;
             if p0 ~= nil then iOwn0 = CSF_Safe(function() return p0:GetOwner() end) end;
-            if iOwn0 ~= nil and iOwn0 ~= -1 then
+            if iOwn0 ~= nil and iOwn0 ~= -1 and iOwn0 ~= iOwnerID then
                 -- ⛔ 不再"从原格向外找"（会找到贴边格 → Create 崩，实测 0xc）
                 --    改用 CSF_FindFoundLocation（从地图中心向外、离边缘 ≥4、完整校验）
                 local okF, rx, ry = pcall(CSF_FindFoundLocation, iOwnerID);
-                if okF and rx ~= nil and rx > 0 then
+                if okF and rx ~= nil and rx >= 0 then
                     print("[CSF] settle: 原格有主 → 改用合格格 (" ..
                           tostring(rx) .. "," .. tostring(ry) .. ")");
                     iX, iY = rx, ry;
@@ -2926,7 +2644,7 @@ local function CSF_FoundCityStateByCiv(sCiv, iX, iY, iUnitID, iOwnerID)
             if bOkFR ~= true then
                 print("[CSF] settle: 目标格不合格（" .. tostring(sWhyFR) .. "）→ 找合格格");
                 local okGR, gxR, gyR = pcall(CSF_FindFoundLocation, iOwnerID);
-                if okGR and gxR ~= nil and gxR > 0 then
+                if okGR and gxR ~= nil and gxR >= 0 then
                     print("[CSF] settle: 改用合格格 (" .. tostring(gxR) .. "," .. tostring(gyR) .. ")");
                     iX, iY = gxR, gyR;
                 else
@@ -2944,7 +2662,7 @@ local function CSF_FoundCityStateByCiv(sCiv, iX, iY, iUnitID, iOwnerID)
                   tostring(iUnitID) .. " owner=" .. tostring(iOwnerID) .. ")");
             CSF_ConsumeEnvoy(iX, iY, iUnitID, iOwnerID);
             local uxR, uyR, sWhyUR = CSF_EnsureUnitFreeTarget(iX, iY, iOwnerID, "settle");
-            if uxR > 0 then
+            if uxR >= 0 then
                 iX, iY = uxR, uyR;
             else
                 bSafeR = false;
@@ -2966,8 +2684,9 @@ local function CSF_FoundCityStateByCiv(sCiv, iX, iY, iUnitID, iOwnerID)
             return false, "no_native_create", iReuse, true;
         end
         local iAfterR = 0;
-        local bCr, iCrResult = pcall(
-            C6FW.CreateCityNative, iReuse, iX, iY, "");
+        local bCr, iCrResult = CSF_RunCityCreation(iReuse, iX, iY, iOwnerID, function()
+            return C6FW.CreateCityNative(iReuse, iX, iY, "");
+        end);
         pcall(function() iAfterR = Players[iReuse]:GetCities():GetCount() end);
         print("[CSF] settle: C6FW.CreateCityNative(" .. tostring(iReuse) .. "," ..
               tostring(iX) .. "," .. tostring(iY) .. ") pcall=" .. tostring(bCr) ..
@@ -3496,13 +3215,22 @@ end
 local function CSF_PublishResult(kReq, bOk, sReason, iCs, bCityCreated)
     m_iResultSeq = m_iResultSeq + 1;
     m_kLastResult = {Seq=m_iResultSeq, Ok=bOk == true, Reason=tostring(sReason), Player=iCs or -1,
-        X=kReq.X, Y=kReq.Y, RequestID=kReq.RequestID, OwnerID=kReq.OwnerID, CityCreated=bCityCreated == true};
+        X=kReq.X, Y=kReq.Y, RequestID=kReq.RequestID, OwnerID=kReq.OwnerID,
+        Synced=kReq.Synced == true, CityCreated=bCityCreated == true};
     m_tLastResultByOwner[kReq.OwnerID] = m_kLastResult;
     if kReq.Synced then
-        Game:SetProperty("CSF_LastResult_" .. tostring(kReq.OwnerID), m_kLastResult);
-        local pending = Game:GetProperty("CSF_SyncPending_" .. tostring(kReq.OwnerID));
-        if type(pending) == "table" and pending.RequestID == kReq.RequestID then
-            Game:SetProperty("CSF_SyncPending_" .. tostring(kReq.OwnerID), nil);
+        local saved, err = pcall(function()
+            Game:SetProperty("CSF_LastResult_" .. tostring(kReq.OwnerID), m_kLastResult);
+            local pendingKey = "CSF_SyncPending_" .. tostring(kReq.OwnerID);
+            local pending = Game:GetProperty(pendingKey);
+            if type(pending) == "table" and pending.RequestID == kReq.RequestID and
+               (bOk == true or bCityCreated ~= true) then
+                Game:SetProperty(pendingKey, nil);
+            end
+        end);
+        if not saved then
+            print("[CSF] result persistence failed owner=" .. kReq.OwnerID ..
+                  " request=" .. kReq.RequestID .. " error=" .. tostring(err));
         end
     end
     pcall(function()
@@ -3511,23 +3239,39 @@ local function CSF_PublishResult(kReq, bOk, sReason, iCs, bCityCreated)
     end);
 end
 
-local function CSF_RequestFound(sCiv, iX, iY, iUnitID, iOwnerID, iRequestID, bSynced)
+local function CSF_ReadPendingRequest(owner)
+    if not CSF_IsInteger(owner) or owner < 0 or owner >= 62 then return nil; end
+    local pending = Game:GetProperty("CSF_SyncPending_" .. tostring(owner));
+    if type(pending) ~= "table" or pending.Synced ~= true or pending.OwnerID ~= owner or
+       not CSF_IsInteger(pending.RequestID) or pending.RequestID <= 0 then return nil; end
+    return pending;
+end
+
+local function CSF_GetPendingRequest(owner)
+    local pending = CSF_ReadPendingRequest(owner);
+    if not pending then return nil; end
+    local persistedResult = Game:GetProperty("CSF_LastResult_" .. tostring(owner));
+    local localResult = m_tLastResultByOwner[owner];
+    if (type(persistedResult) == "table" and persistedResult.RequestID == pending.RequestID) or
+       (localResult and localResult.Synced and localResult.RequestID == pending.RequestID) then return nil; end
+    return pending;
+end
+
+local function CSF_EnqueueRequest(req)
+    for _, pending in ipairs(m_tPending) do
+        if pending.OwnerID == req.OwnerID and pending.RequestID == req.RequestID then return; end
+    end
+    m_tPending[#m_tPending + 1] = req;
+    print("[CSF] queued found request: " .. req.Civ .. " at (" .. req.X .. "," .. req.Y ..
+          ") unit=" .. req.UnitID .. " owner=" .. req.OwnerID .. " request=" .. req.RequestID);
+end
+
+local function CSF_RequestFound(sCiv, iX, iY, iUnitID, iOwnerID)
     local valid, reason = CSF_ValidateEnvoyRequest(sCiv, iX, iY, iUnitID, iOwnerID);
     if not valid then return false, reason; end
-    if iRequestID ~= nil then
-        for _, pending in ipairs(m_tPending) do
-            if pending.OwnerID == iOwnerID and pending.RequestID == iRequestID then return true, iRequestID; end
-        end
-    end
-    m_iRequestSeq = math.max(m_iRequestSeq + 1, iRequestID or 0);
-    m_tPending[#m_tPending + 1] = {
-        Civ = sCiv, X = iX, Y = iY, UnitID = iUnitID, OwnerID = iOwnerID,
-        RequestID = iRequestID or m_iRequestSeq, Synced = bSynced == true,
-    };
-    print("[CSF] queued found request: " .. tostring(sCiv) .. " at (" ..
-          tostring(iX) .. "," .. tostring(iY) .. ") unit=" .. tostring(iUnitID) ..
-          " owner=" .. tostring(iOwnerID));
-    return true, iRequestID or m_iRequestSeq;
+    m_iRequestSeq = m_iRequestSeq + 1;
+    CSF_EnqueueRequest({Civ=sCiv,X=iX,Y=iY,UnitID=iUnitID,OwnerID=iOwnerID,RequestID=m_iRequestSeq});
+    return true, m_iRequestSeq;
 end
 
 -- 处理队列（在游戏事件里跑，**不在 UI 回调栈内**）
@@ -3535,11 +3279,11 @@ end
 --   ★ 2026-10-15【阻止同队列重入】：本函数自己会调 `Cities:Create`，而建城会
 --     触发新的游戏事件 → `GameCoreEventPublishComplete` 可能在本函数【还没跑完】
 --     时再次进来。此时本轮请求尚未成功、限流器（只有成功才记账）还没拦住，
---     重入就能在【同一个回合】再建一个城邦 —— 与引擎"一回合一个"的限制冲突。
+--     重入就能在【同一个回合】再建一个城邦 —— 必须防止在上一笔建城尚未完成时重入。
 --     用显式标志挡住；正常退出/异常退出都会复位（每个请求都各自 pcall）。
 local function CSF_ProcessPending()
     if m_bProcessing then
-        print("[CSF] 队列正在处理中 → 忽略这次重入（同一个回合只能建一个城邦）");
+        print("[CSF] 队列正在处理中 → 忽略这次重入（当前请求尚未完成）");
         return;
     end
     if #m_tPending == 0 then return end
@@ -3556,12 +3300,18 @@ local function CSF_ProcessPending()
         local okCall = pcall(function()
             local valid, reason = CSF_ValidateEnvoyRequest(kReq.Civ,kReq.X,kReq.Y,kReq.UnitID,kReq.OwnerID);
             if not valid then sReason = reason; return; end
+            if kReq.Synced then
+                -- A restored running request may already have changed the world.
+                -- Persist this boundary before performing any native mutation.
+                kReq.Phase = "running";
+                Game:SetProperty("CSF_SyncPending_" .. tostring(kReq.OwnerID), kReq);
+            end
             bOk, sReason, iCs, bFull =
                 CSF_FoundCityStateByCiv(kReq.Civ, kReq.X, kReq.Y, kReq.UnitID, kReq.OwnerID);
         end);
         if not okCall then
             bOk = false;
-            sReason = "threw";
+            sReason = kReq.Phase == "running" and "request_interrupted_unconfirmed" or "threw";
             print("[CSF] ERROR: 建邦调用抛异常（已捕获，未崩游戏）");
         end
         local bCityCreated = bOk == true;
@@ -3587,7 +3337,8 @@ local function CSF_ProcessPending()
             sReason = bCompleted and sContactReason or "founding_finalize_threw";
         end
         print("[CSF] queued request result: ok=" .. tostring(bOk) ..
-              " reason=" .. tostring(sReason) .. " player=" .. tostring(iCs));
+              " reason=" .. tostring(sReason) .. " player=" .. tostring(iCs) ..
+              " owner=" .. kReq.OwnerID .. " request=" .. kReq.RequestID);
         -- 存下最后结果（UI 轮询兜底用；因为某些 UI 上下文里 GameEvents 为 nil）
         CSF_PublishResult(kReq,bOk,sReason,iCs,bCityCreated);
     end
@@ -3616,39 +3367,82 @@ GameEvents.CSF_FoundRequest.Add(function(actor, params)
     local seqKey = "CSF_SyncSequence_" .. tostring(actor);
     local previous = Game:GetProperty(seqKey) or 0;
     if params.CSF_RequestID <= previous then return; end -- persisted replay guard
-    Game:SetProperty(seqKey,params.CSF_RequestID);
+    local pending = CSF_GetPendingRequest(actor);
+    if pending then
+        if pending.RequestID == params.CSF_RequestID and pending.Phase == "queued" then
+            -- The record survived an interrupted admission. Resume the stored
+            -- payload rather than trusting the parameters of its replay.
+            Game:SetProperty(seqKey,pending.RequestID);
+            CSF_EnqueueRequest(pending);
+            return;
+        end
+        print("[CSF] founding request already pending owner=" .. actor .. " request=" .. pending.RequestID);
+        return;
+    end
     local req={Civ=params.CSF_Civ,X=params.CSF_X,Y=params.CSF_Y,UnitID=params.CSF_UnitID,
-        OwnerID=actor,RequestID=params.CSF_RequestID,Synced=true};
-    local queued, reason=CSF_RequestFound(req.Civ,req.X,req.Y,req.UnitID,actor,req.RequestID,true);
-    if queued then Game:SetProperty("CSF_SyncPending_" .. tostring(actor),req);
-    else CSF_PublishResult(req,false,reason,nil,false); end
+        OwnerID=actor,RequestID=params.CSF_RequestID,Synced=true,Phase="queued"};
+    local valid, reason = CSF_ValidateEnvoyRequest(req.Civ,req.X,req.Y,req.UnitID,actor);
+    if valid then Game:SetProperty("CSF_SyncPending_" .. tostring(actor),req); end
+    Game:SetProperty(seqKey,req.RequestID);
+    if valid then
+        CSF_EnqueueRequest(req);
+    else
+        CSF_PublishResult(req,false,reason,nil,false);
+    end
 end);
+
+local function CSF_RestorePendingRequest(actor)
+    local req = CSF_ReadPendingRequest(actor);
+    if not req then return; end
+    local pendingKey = "CSF_SyncPending_" .. tostring(actor);
+    local seqKey = "CSF_SyncSequence_" .. tostring(actor);
+    local previous = Game:GetProperty(seqKey) or 0;
+    if req.RequestID < previous then
+        Game:SetProperty(pendingKey,nil);
+        return;
+    end
+    if req.RequestID > previous then Game:SetProperty(seqKey,req.RequestID); end
+    local result = m_tLastResultByOwner[actor];
+    if not result or not result.Synced or result.RequestID ~= req.RequestID then
+        result = Game:GetProperty("CSF_LastResult_" .. tostring(actor));
+    end
+    local finalizeOnly = false;
+    if type(result) == "table" and result.RequestID == req.RequestID then
+        finalizeOnly = result.Ok ~= true and result.CityCreated == true;
+        if not finalizeOnly then
+            Game:SetProperty("CSF_LastResult_" .. tostring(actor),result);
+            Game:SetProperty(pendingKey,nil);
+            return;
+        end
+    end
+    local foundSlot = nil;
+    for slot=0,61 do
+        local record = Game:GetProperty("CSF_Founding_" .. tostring(slot));
+        if type(record) == "table" and record.Owner == actor and record.RequestID == req.RequestID then
+            if foundSlot ~= nil then
+                CSF_PublishResult(req,false,"request_interrupted_unconfirmed",nil,false);
+                return;
+            end
+            foundSlot = slot;
+            req.X, req.Y = record.X, record.Y;
+        end
+    end
+    if foundSlot ~= nil then
+        local called, ok, reason = pcall(CSF_CompleteFounding,foundSlot,actor);
+        CSF_PublishResult(req,called and ok,called and reason or "founding_finalize_threw",foundSlot,true);
+    elseif req.Phase == "running" or finalizeOnly then
+        CSF_PublishResult(req,false,"request_interrupted_unconfirmed",nil,false);
+    else
+        local valid,reason = CSF_ValidateEnvoyRequest(req.Civ,req.X,req.Y,req.UnitID,actor);
+        if valid then CSF_EnqueueRequest(req);
+        else CSF_PublishResult(req,false,reason,nil,false); end
+    end
+end
 
 local function CSF_RestorePendingRequests()
     for actor=0,61 do
-        local req=Game:GetProperty("CSF_SyncPending_" .. tostring(actor));
-        if type(req)=="table" and req.Synced==true and req.OwnerID==actor and
-           req.RequestID==Game:GetProperty("CSF_SyncSequence_" .. tostring(actor)) then
-            local previous=Game:GetProperty("CSF_LastResult_" .. tostring(actor));
-            local recovered=false;
-            if type(previous)=="table" and previous.RequestID==req.RequestID then
-                Game:SetProperty("CSF_SyncPending_" .. tostring(actor),nil);
-                recovered=true;
-            else
-                for slot=0,61 do
-                    local record=Game:GetProperty("CSF_Founding_" .. tostring(slot));
-                    if type(record)=="table" and record.Owner==actor and record.RequestID==req.RequestID then
-                        local ok,reason=CSF_CompleteFounding(slot,actor);
-                        CSF_PublishResult(req,ok,reason,slot,true);
-                        recovered=true;break;
-                    end
-                end
-            end
-            if not recovered then
-                local queued,reason=CSF_RequestFound(req.Civ,req.X,req.Y,req.UnitID,actor,req.RequestID,true);
-                if not queued then CSF_PublishResult(req,false,reason,nil,false); end
-            end
-        end
+        local ok, err = pcall(CSF_RestorePendingRequest,actor);
+        if not ok then print("[CSF] pending request recovery failed owner=" .. actor .. " error=" .. tostring(err)); end
     end
 end
 
@@ -3681,6 +3475,7 @@ ExposedMembers.CSF.RequestFound           = CSF_RequestFound;
 -- RequestFound remains a local diagnostic hook. Production UI uses only the
 -- native CSF_FoundRequest operation; do not use this hook as a network bus.
 ExposedMembers.CSF.RestorePendingRequests = CSF_RestorePendingRequests;
+ExposedMembers.CSF.GetPendingRequest = CSF_GetPendingRequest;
 -- 【结果轮询兜底】某些 UI 上下文里 GameEvents 为 nil，UI 可改用它主动拉结果
 ExposedMembers.CSF.GetLastResult          = CSF_GetLastResult;
 -- 仅恢复已有的、归属吻合的建邦记录，不创建城市，也不重复发奖励。
@@ -3746,6 +3541,100 @@ ExposedMembers.CSF.GetPublishedIdentities = function()
     end
     return out;
 end;
+
+-- Public Lua API v1. All writes go through the existing engine operation.
+-- Returned tables are snapshots; callers do not receive stored request tables.
+local function CSF_PublicOwnerID(ownerID)
+    return CSF_IsInteger(ownerID) and ownerID >= 0 and ownerID < 62;
+end
+
+local function CSF_PublicIsReady()
+    return C6FW ~= nil and type(C6FW.CreateCityNative) == "function"
+        and type(C6FW.ActivatePlayer) == "function"
+        and type(C6FW.SetCityStateIdentityText) == "function"
+        and type(C6FW.PublishCityStateReady) == "function"
+        and type(C6FW.InitializeCityStateTurnTasks) == "function"
+        and type(C6FW.GetPlayerSnapshot) == "function";
+end
+
+local function CSF_PublicCheckLocation(ownerID, x, y)
+    if not CSF_PublicOwnerID(ownerID) or not CSF_IsInteger(x) or
+       not CSF_IsInteger(y) or x < 0 or y < 0 then
+        return false, "request_invalid";
+    end
+    local valid, reason = CSF_IsValidFoundLocation(x, y, ownerID);
+    if not valid then return false, reason; end
+    return CSF_CheckFoundingOwnership(x, y, ownerID);
+end
+
+local function CSF_BuildPublicFoundRequest(ownerID, unitID, civType, requestID)
+    if not CSF_PublicIsReady() then return nil, "no_c6fw"; end
+    if not CSF_PublicOwnerID(ownerID) or not CSF_IsInteger(unitID) or unitID < 0 or
+       not CSF_IsInteger(requestID) or requestID <= 0 then
+        return nil, "request_invalid";
+    end
+    local previous = Game:GetProperty("CSF_SyncSequence_" .. tostring(ownerID)) or 0;
+    if requestID <= previous then return nil, "request_stale"; end
+    if CSF_GetPendingRequest(ownerID) then return nil, "request_pending"; end
+    local unit = UnitManager.GetUnit(ownerID, unitID);
+    if unit == nil then return nil, "request_unit_missing"; end
+    local x, y = unit:GetX(), unit:GetY();
+    local valid, reason = CSF_ValidateEnvoyRequest(civType, x, y, unitID, ownerID);
+    if not valid then return nil, reason; end
+    valid, reason = CSF_PublicCheckLocation(ownerID, x, y);
+    if not valid then return nil, reason; end
+    return {
+        OnStart = "CSF_FoundRequest",
+        CSF_RequestID = requestID,
+        CSF_UnitID = unitID,
+        CSF_Civ = civType,
+        CSF_X = x,
+        CSF_Y = y,
+    }, "ok";
+end
+
+local function CSF_GetPublicFoundRequestSequence(ownerID)
+    if not CSF_PublicOwnerID(ownerID) then return nil, "request_invalid"; end
+    return Game:GetProperty("CSF_SyncSequence_" .. tostring(ownerID)) or 0;
+end
+
+local function CSF_GetPublicFoundRequestStatus(ownerID, requestID)
+    if not CSF_PublicOwnerID(ownerID) or not CSF_IsInteger(requestID) or requestID <= 0 then
+        return nil, "request_invalid";
+    end
+    local result = Game:GetProperty("CSF_LastResult_" .. tostring(ownerID));
+    if type(result) == "table" and result.Synced == true and
+       result.OwnerID == ownerID and result.RequestID == requestID then
+        return {
+            State = result.Ok and "succeeded" or "failed",
+            RequestID = requestID,
+            OwnerID = ownerID,
+            Reason = result.Reason,
+            CityStateID = result.Player,
+            X = result.X,
+            Y = result.Y,
+            CityCreated = result.CityCreated == true,
+        };
+    end
+    local pending = CSF_ReadPendingRequest(ownerID);
+    if pending and pending.RequestID == requestID then
+        return {State=pending.Phase, RequestID=requestID, OwnerID=ownerID};
+    end
+    local sequence = CSF_GetPublicFoundRequestSequence(ownerID);
+    local state = sequence > requestID and "superseded" or "unknown";
+    return {State=state, RequestID=requestID, OwnerID=ownerID};
+end
+
+ExposedMembers.CityStateFounder = {
+    GetAPIVersion = function() return 1; end,
+    IsReady = CSF_PublicIsReady,
+    CheckLocation = CSF_PublicCheckLocation,
+    GetCandidates = CSF_GetFoundableCityStates,
+    GetFoundedCityStates = ExposedMembers.CSF.GetFoundedIdentities,
+    GetRequestSequence = CSF_GetPublicFoundRequestSequence,
+    BuildFoundRequest = CSF_BuildPublicFoundRequest,
+    GetRequestStatus = CSF_GetPublicFoundRequestStatus,
+};
 
 print("[CSF] CSF_Gameplay.lua ready; ExposedMembers.CSF bound" ..
       " (max envoys per player = " .. tostring(CSF_MAX_ENVOYS_PER_PLAYER) .. ")");

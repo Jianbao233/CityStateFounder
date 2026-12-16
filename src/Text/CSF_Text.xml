@@ -2,10 +2,10 @@
 <GameData>
   <LocalizedText>
     <Replace Tag="LOC_CSF_MOD_NAME" Language="zh_Hans_CN">
-      <Text>城邦缔造者 v1.1.2</Text>
+      <Text>城邦缔造者 v1.1.7</Text>
     </Replace>
     <Replace Tag="LOC_CSF_MOD_NAME" Language="en_US">
-      <Text>City-State Founder v1.1.2</Text>
+      <Text>City-State Founder v1.1.7</Text>
     </Replace>
     <Replace Tag="LOC_CSF_MOD_DESCRIPTION" Language="zh_Hans_CN">
       <Text>新增「建邦使节」单位：它不能建立普通城市，而是建立一个城邦。配套面板会列出本局可用的城邦（图标 / 名称 / 宗主加成）供你选择。</Text>
@@ -98,10 +98,28 @@
       <Text>(new City-State; uses one of 8 creation slots)</Text>
     </Replace>
     <Replace Tag="LOC_CSF_PANEL_PENDING" Language="zh_Hans_CN">
-      <Text>已提交，城邦的移民正在就位……</Text>
+      <Text>已提交建邦请求，正在等待游戏确认……</Text>
     </Replace>
     <Replace Tag="LOC_CSF_PANEL_PENDING" Language="en_US">
-      <Text>Submitting... the City-State's Settler is moving in</Text>
+      <Text>Founding request sent. Waiting for confirmation…</Text>
+    </Replace>
+    <Replace Tag="LOC_CSF_PANEL_RETRY_REQUEST" Language="zh_Hans_CN">
+      <Text>重试原请求</Text>
+    </Replace>
+    <Replace Tag="LOC_CSF_PANEL_RETRY_REQUEST" Language="en_US">
+      <Text>Retry Request</Text>
+    </Replace>
+    <Replace Tag="LOC_CSF_PANEL_REQUEST_TIMEOUT" Language="zh_Hans_CN">
+      <Text>等待超时，建邦结果尚未确认。可以继续等待或重试原请求。</Text>
+    </Replace>
+    <Replace Tag="LOC_CSF_PANEL_REQUEST_TIMEOUT" Language="en_US">
+      <Text>Founding outcome unconfirmed. Keep waiting or retry the original request.</Text>
+    </Replace>
+    <Replace Tag="LOC_CSF_REASON_REQUEST_INTERRUPTED" Language="zh_Hans_CN">
+      <Text>建邦中断，未能确认地图状态。请检查目标地块和使节后再操作。</Text>
+    </Replace>
+    <Replace Tag="LOC_CSF_REASON_REQUEST_INTERRUPTED" Language="en_US">
+      <Text>Founding was interrupted. Check the target tile and Envoy before taking further action.</Text>
     </Replace>
     <Replace Tag="LOC_CSF_PANEL_FOUND_FAIL" Language="zh_Hans_CN">
       <Text>建立失败：</Text>
@@ -253,5 +271,11 @@
     <Replace Tag="LOC_CSF_SUFFIX_3" Language="en_US">
       <Text> III</Text>
     </Replace>
+      <Replace Tag="LOC_CSF_REASON_ENGINE_LOCATION" Language="zh_Hans_CN"><Text>该地块未通过原版开拓者的建城地点判定，请查看开拓者滤镜。</Text></Replace>
+    <Replace Tag="LOC_CSF_REASON_ENGINE_LOCATION" Language="en_US"><Text>The engine does not allow a Settler to found here. Check the Settler lens.</Text></Replace>
+    <Replace Tag="LOC_CSF_REASON_LOCATION_UNAVAILABLE" Language="zh_Hans_CN"><Text>无法读取引擎建城地点规则，本次未执行建城。请检查模组加载或重启游戏。</Text></Replace>
+    <Replace Tag="LOC_CSF_REASON_LOCATION_UNAVAILABLE" Language="en_US"><Text>The engine founding check is unavailable. No city was created. Check mod loading or restart the game.</Text></Replace>
+    <Replace Tag="LOC_CSF_REASON_OWNER_RESTORE_FAILED" Language="zh_Hans_CN"><Text>建邦未完成，原地块归属未能恢复。请保留存档和日志以便排查。</Text></Replace>
+    <Replace Tag="LOC_CSF_REASON_OWNER_RESTORE_FAILED" Language="en_US"><Text>Founding did not complete and the previous plot owner could not be restored. Keep the save and logs for diagnosis.</Text></Replace>
   </LocalizedText>
 </GameData>
