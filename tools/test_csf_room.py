@@ -52,3 +52,37 @@ for fault in ('','CCBNative=nil','CCBNative.Version=2','CCBNative.PluginSHA="oth
     check('room_wait')
 assert seat('nil').eval('ExposedMembers.CSFRoom.Status()')=='room_incompatible'
 print('PASS solo, two seats, missing, mismatch, sticky rejection, AI, replay, reconnect, reload, unknown mode')
+# Exercise the actual UI retry loop against two independent Gameplay states.
+view=(root/'UI/CSF_RoomView.lua').read_text(encoding='utf8')
+for fault in (False,True):
+    pair=[seat(),seat()]
+    for i,vm in enumerate(pair):
+        vm.globals().id=i
+        vm.execute("""
+        Events={MultiplayerPlayerConnected={Add=function(f) reset=f end}}
+        ContextPtr={SetHide=function()end, SetUpdate=function(_,f) tick=f end}
+        Game.GetLocalPlayer=function() return id end
+        Players[id].IsTurnActive=function() return true end
+        PlayerOperations={EXECUTE_SCRIPT=1}
+        UI={RequestPlayerOperation=function(actor,op,p)
+            assert(actor==id and op==1 and p.OnStart=="CSF_RoomReport")
+            packet=p
+        end}
+        """)
+        vm.execute(view)
+    if fault:pair[1].execute("CCBNative.Version=0")
+    for generation in range(2):
+        if generation:
+            for vm in pair:vm.execute("reset()")
+        for n in range(6):
+            messages=[]
+            for i,vm in enumerate(pair):
+                vm.execute("packet=nil;tick(1)")
+                if vm.globals().packet is not None:messages.append((i,dict(vm.globals().packet)))
+            if n==0:continue  # initial dispatch lost
+            for i,msg in messages:
+                for vm in pair:vm.globals().vote(i,vm.table_from(msg))
+        assert not messages
+        for vm in pair:
+            assert vm.eval('ExposedMembers.CSFRoom.Status()')==('room_incompatible' if fault else 'ok')
+print("PASS both real UI senders, lost delivery, reconnection, incompatible seat and idle suppression")
