@@ -1,4 +1,4 @@
-CityStateFounder v1.1.2 third-party notices
+CityStateFounder v1.1.7 third-party notices
 
 CityStateFounder native player/color/identity bridge is derived from C6FW,
 Copyright (c) 2026 Jianbao233 (@Bilibili我叫煎包).
@@ -30,12 +30,9 @@ SOFTWARE.
 
 Civ6DllLoader by sociometry
 https://github.com/sociometry/Civ6DllLoader
-CCB-maintained compatibility fork 1.0.6 (WINMM format2), based on upstream
-52ce9bfbc532f2b48c1f576ff30d80cc27ad0426 with uninstall backport from
-ca570c8a2ffca800f8462aedc04af9ad7142747f and local entry, safety and
-Steam Windows build26407122 compatibility changes. This transitional build
-differs from the upstream release. It matches the CCB Toolkit2.0.38-beta runtime.
-Publisher confirmed the author's permission for redistribution on 2026-10-28.
+Upstream Civ6DllLoader 1.5.5, bundled with permission.
+CCBNative (GPL-3.0-only) by Jianbao233. See CCBNativeSource for source and license.
+https://github.com/Jianbao233/CCBNative
 The Loader is not represented as MIT-licensed; permission is separate from
 these third-party component licenses.
 
